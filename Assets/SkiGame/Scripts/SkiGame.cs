@@ -39,7 +39,7 @@ public class SkiGame : MonoBehaviour
     Material[] rampMats;
     Rig skiRig, boardRig;
     AudioSource coinSrc, carveSrc, windSrc, musicSrc; AudioClip beepClip, goClip, overClip, landClip, startClip; bool muted; int lastBeep;
-    int combo, stage, jumps; float comboT, magnetT, air, airT = -1f, distAcc, nextGate, leanCur; bool shield;
+    int combo, stage, jumps; float boostT, comboT, magnetT, air, airT = -1f, distAcc, nextGate, leanCur; bool shield;
     int Mult { get { return 1 + Mathf.Min(4, combo / 5); } }
     readonly List<Item> items = new List<Item>();
 
@@ -501,9 +501,12 @@ public class SkiGame : MonoBehaviour
 
         // ---- 前進 ----
         float targetSpeed = CRUISE;
-        if (phase == Phase.Playing) { playT += dt; targetSpeed = Mathf.Min(MAX_SPEED, START_SPEED + playT * 0.22f); }
+        float steep = World.Steepness(pz); if (boostT > 0) boostT -= dt;
+        if (phase == Phase.Playing) { playT += dt; targetSpeed = Mathf.Min(MAX_SPEED, START_SPEED + playT * 0.22f) + steep * 8f + (boostT > 0 ? 6f : 0f); }   // 陡坡與跳台落地會加速
         else if (phase == Phase.GameOver) targetSpeed = 5f;
-        speed = Mathf.MoveTowards(speed, targetSpeed, (speed > targetSpeed ? 14f : 5f) * dt);
+        else targetSpeed += steep * 4f;
+        float rate = speed > targetSpeed ? (phase == Phase.Playing ? 5f : 14f) : 5f + steep * 10f + (boostT > 0 ? 14f : 0f);
+        speed = Mathf.MoveTowards(speed, targetSpeed, rate * dt);
         pz += speed * dt;
         laneX = Mathf.SmoothDamp(laneX, (lane - 1) * World.LANE, ref laneVel, 0.11f, 60f, dt);
 
@@ -595,7 +598,7 @@ public class SkiGame : MonoBehaviour
         score = 0; coins = 0; lives = 3; playT = 0; invuln = 0;
         coinLane = 1; coinRun = 0; rowIndex = 0;
         nextRowZ = pz + 70f;
-        combo = 0; comboT = 0; magnetT = 0; shield = false; air = 0; airT = -1f; stage = 0; distAcc = 0; jumps = 0;
+        boostT = 0; combo = 0; comboT = 0; magnetT = 0; shield = false; air = 0; airT = -1f; stage = 0; distAcc = 0; jumps = 0;
         nextGate = (Mathf.Floor((pz - 10f) / GATE) + 1) * GATE + 10f;
         audioSrc.PlayOneShot(startClip, 0.7f);
         Go(Phase.Playing);
@@ -633,7 +636,7 @@ public class SkiGame : MonoBehaviour
         }
         coinRun--;
         float diff = Mathf.InverseLerp(0, 90f, playT);
-        if (rowIndex > 4 && rowIndex % 9 == 5) AddItem(Kind.Ramp, coinLane, z, 0);       // 跳台那一排不放炸彈
+        if (rowIndex > 3 && rowIndex % 5 == 4) AddItem(Kind.Ramp, coinLane, z, 0);       // 跳台那一排不放炸彈
         else
         {
             AddItem(rowIndex > 2 && rowIndex % 7 == 3 ? PickPower() : Kind.Coin, coinLane, z, 0);
@@ -703,7 +706,7 @@ public class SkiGame : MonoBehaviour
             airT += dt; float t = airT / AIR_DUR;
             if (t >= 1)
             {
-                airT = -1f; air = 0; audioSrc.PlayOneShot(landClip, 0.9f); score += 20 * Mult; Notice("漂亮落地 +" + 20 * Mult);
+                airT = -1f; air = 0; boostT = 2.5f; audioSrc.PlayOneShot(landClip, 0.9f); score += 20 * Mult; Notice("漂亮落地 +" + 20 * Mult);
                 coinFx.transform.position = pos + Vector3.up * 0.3f; coinFx.Emit(20);
             }
             else air = 4 * AIR_H * t * (1 - t);
@@ -880,7 +883,7 @@ public class SkiGame : MonoBehaviour
         mid.alignment = TextAnchor.MiddleLeft;
         Text(new Rect(24, 14, 400, 40), "分數 " + score, mid, white);
         Text(new Rect(24, 52, 500, 30), "金幣 " + coins + "   最高 " + best + (stage > 0 ? "   第 " + (stage + 1) + " 關" : ""), small, gold);
-        string pw = (Mult > 1 ? "連擊 x" + Mult + "   " : "") + (magnetT > 0 ? "磁鐵 " + Mathf.CeilToInt(magnetT) + "s   " : "") + (shield ? "護盾" : "");
+        string pw = (Mult > 1 ? "連擊 x" + Mult + "   " : "") + (magnetT > 0 ? "磁鐵 " + Mathf.CeilToInt(magnetT) + "s   " : "") + (shield ? "護盾   " : "") + (boostT > 0 || World.Steepness(pz) > 0.3f ? "加速!" : "");
         if (pw.Length > 0) Text(new Rect(24, 82, 500, 30), pw, small, white);
         // 右上:生命
         mid.alignment = TextAnchor.MiddleRight;

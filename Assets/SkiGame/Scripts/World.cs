@@ -35,8 +35,15 @@ public class World
     /// <summary>雪道中心線的高度:整體往下,帶一點起伏。</summary>
     public static float Base(float z)
     {
-        return -0.16f * z + 2.5f * Mathf.Sin(z * 0.017f) + 1.2f * Mathf.Sin(z * 0.041f + 2f);
+        float u = SteepU(z);
+        return -0.16f * z - STEEP_DROP * (Mathf.Floor(z / STEEP_EVERY) + u * u * (3 - 2 * u)) + 2.5f * Mathf.Sin(z * 0.017f) + 1.2f * Mathf.Sin(z * 0.041f + 2f);
     }
+
+    // 每 240 公尺有一段 70 公尺的陡坡,多下降 13 公尺
+    const float STEEP_EVERY = 240f, STEEP_AT = 150f, STEEP_LEN = 70f, STEEP_DROP = 13f;
+    static float SteepU(float z) { return Mathf.Clamp01((Mathf.Repeat(z, STEEP_EVERY) - STEEP_AT) / STEEP_LEN); }
+    /// <summary>0 = 平常,1 = 陡坡最陡處。</summary>
+    public static float Steepness(float z) { float u = SteepU(z); return 4 * u * (1 - u); }
 
     public static float H(float x, float z)
     {

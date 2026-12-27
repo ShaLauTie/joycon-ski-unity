@@ -71,7 +71,11 @@ function perlin(x, y) {
 const LANE = 2.8, TRACK = 6, CHUNK = 40, STEP = 2, HALF_W = 76, AHEAD = 460, BEHIND = 50;
 const FOG = new THREE.Color(0.80, 0.88, 0.96);
 function Cx(s) { const k = smooth(40, 160, s); return k * (12 * Math.sin(s * 0.009) + 5 * Math.sin(s * 0.021 + 1.3)); }
-function Base(s) { return -0.16 * s + 2.5 * Math.sin(s * 0.017) + 1.2 * Math.sin(s * 0.041 + 2); }
+// 每 240 公尺有一段 70 公尺的陡坡,多下降 13 公尺
+const STEEP_EVERY = 240, STEEP_AT = 150, STEEP_LEN = 70, STEEP_DROP = 13;
+function steepU(s) { const m = ((s % STEEP_EVERY) + STEEP_EVERY) % STEEP_EVERY; return clamp((m - STEEP_AT) / STEEP_LEN, 0, 1); }
+function steepness(s) { const u = steepU(s); return 4 * u * (1 - u); }                 // 0 = 平常,1 = 陡坡最陡處
+function Base(s) { const u = steepU(s); return -0.16 * s - STEEP_DROP * (Math.floor(s / STEEP_EVERY) + u * u * (3 - 2 * u)) + 2.5 * Math.sin(s * 0.017) + 1.2 * Math.sin(s * 0.041 + 2); }
 function H(x, s) {
   const u = x - Cx(s), au = Math.abs(u);
   let h = Base(s);
@@ -772,12 +776,12 @@ sensEl.oninput = () => { sens = +sensEl.value; localStorage.setItem(KEY_SENS, se
 function clearItems() { for (const it of items) scene.remove(it.obj); items.length = 0; }
 // ---- 連擊、道具、跳台、關卡 ----
 const AIR_DUR = 1.15, AIR_H = 2.8, GATE = 320;
-let combo = 0, comboT = 0, magnetT = 0, shield = false, air = 0, airT = -1, stage = 0, distAcc = 0, nextGate = 0, jumps = 0;
+let boostT = 0, combo = 0, comboT = 0, magnetT = 0, shield = false, air = 0, airT = -1, stage = 0, distAcc = 0, nextGate = 0, jumps = 0;
 const mult = () => 1 + Math.min(4, Math.floor(combo / 5));
 function startRun() {
   sfxTone([523, 784, 1047], 0.08, 0.18);
   clearItems(); score = 0; coins = 0; lives = 3; playT = 0; invuln = 0; coinLane = 1; coinRun = 0; rowIndex = 0; nextRowS = ps + 70;
-  combo = 0; comboT = 0; magnetT = 0; shield = false; air = 0; airT = -1; stage = 0; distAcc = 0; jumps = 0;
+  boostT = 0; combo = 0; comboT = 0; magnetT = 0; shield = false; air = 0; airT = -1; stage = 0; distAcc = 0; jumps = 0;
   nextGate = (Math.floor((ps - 10) / GATE) + 1) * GATE + 10;
   go('playing');
 }
@@ -801,7 +805,7 @@ function spawnRow() {
   if (coinRun <= 0) { coinLane = clamp(coinLane + Math.floor(Math.random() * 3) - 1, 0, 2); coinRun = 3 + Math.floor(Math.random() * 4); }
   coinRun--;
   const diff = invLerp(0, 90, playT);
-  if (rowIndex > 4 && rowIndex % 9 === 5) addItem('ramp', coinLane, s);              // 跳台那一排不放炸彈
+  if (rowIndex > 3 && rowIndex % 5 === 4) addItem('ramp', coinLane, s);              // 跳台那一排不放炸彈
   else {
     addItem(rowIndex > 2 && rowIndex % 7 === 3 ? pickPower() : 'coin', coinLane, s);
     if (rowIndex % 2 === 1 && Math.random() < lerp(0.35, 0.75, diff)) {
@@ -826,7 +830,7 @@ function takeoff(ln) {
 function updateRun(dt, px, py) {
   if (airT >= 0) {
     airT += dt; const t = airT / AIR_DUR;
-    if (t >= 1) { airT = -1; air = 0; sfxNoise(0.25, 500, 0.6); score += 20 * mult(); setNotice(`漂亮落地 +${20 * mult()}`); burst(spray, [px, py + 0.2, -ps], 30, 6, 0.6, () => [1, 1, 1, 0.9]); }
+    if (t >= 1) { airT = -1; air = 0; boostT = 2.5; sfxNoise(0.25, 500, 0.6); score += 20 * mult(); setNotice(`漂亮落地 +${20 * mult()}`); burst(spray, [px, py + 0.2, -ps], 30, 6, 0.6, () => [1, 1, 1, 0.9]); }
     else air = 4 * AIR_H * t * (1 - t);
   }
   if (phase !== 'playing') return;
@@ -940,7 +944,7 @@ function place(dt) {
 const $ = id => document.getElementById(id);
 function hud() {
   $('score').textContent = '分數 ' + score; $('sub').textContent = `金幣 ${coins}   最高 ${best}` + (stage ? `   第 ${stage + 1} 關` : '');
-  $('power').textContent = [mult() > 1 ? `連擊 x${mult()}` : '', magnetT > 0 ? `🧲 ${Math.ceil(magnetT)}s` : '', shield ? '🛡 護盾' : ''].filter(Boolean).join('   ');
+  $('power').textContent = [mult() > 1 ? `連擊 x${mult()}` : '', magnetT > 0 ? `🧲 ${Math.ceil(magnetT)}s` : '', shield ? '🛡 護盾' : '', boostT > 0 || steepness(ps) > 0.3 ? '⚡ 加速' : ''].filter(Boolean).join('   ');
   $('hearts').textContent = '♥'.repeat(Math.max(lives, 0)) + '♡'.repeat(3 - Math.max(lives, 0)); $('kmh').textContent = Math.round(speed * 3.6) + ' km/h';
   $('sensLabel').textContent = `換道角度 ${sens}°(越左越靈敏)`;
   let st;
@@ -985,8 +989,10 @@ function frame(now) {
   } else lane = 1;
 
   let target = CRUISE;
-  if (phase === 'playing') { playT += dt; target = Math.min(MAX_SPEED, START_SPEED + playT * 0.22); } else if (phase === 'over') target = 5;
-  speed += clamp(target - speed, -14 * dt, 5 * dt);
+  const steep = steepness(ps); if (boostT > 0) boostT -= dt;
+  if (phase === 'playing') { playT += dt; target = Math.min(MAX_SPEED, START_SPEED + playT * 0.22) + steep * 8 + (boostT > 0 ? 6 : 0); }   // 陡坡與跳台落地會加速
+  else if (phase === 'over') target = 5; else target += steep * 4;
+  speed += clamp(target - speed, -(target < speed && phase === 'playing' ? 5 : 14) * dt, (5 + steep * 10 + (boostT > 0 ? 14 : 0)) * dt);
   ps += speed * dt;
   // 彈簧式平滑換道
   const goal = (lane - 1) * LANE, w = 2 / 0.11, xk = w * dt, ek = 1 / (1 + xk + 0.48 * xk * xk + 0.235 * xk * xk * xk), ch = laneX - goal, tmp = (laneVel + w * ch) * dt;
