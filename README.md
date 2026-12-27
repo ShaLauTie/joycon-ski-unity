@@ -42,7 +42,7 @@
 - 左下角按鈕或鍵盤 N 可以關閉聲音。網頁版要先用滑鼠點一下畫面才會出聲(瀏覽器的規定)。
 
 【模型】
-- 樹、岩石、賽車、看台等用的是 Quaternius 和 Kenney 的免費 CC0 模型,來源見 CREDITS.md。
+- 樹、岩石、村莊房屋、動物、營地、雲、賽車、看台等用的是 Quaternius 和 Kenney 的免費 CC0 模型,來源見 CREDITS.md。
 - Unity 版要連同 Assets\SkiGame\Resources 資料夾一起複製(裡面是模型檔),少了它會退回程式畫的簡單模型。
 
 【檔案】

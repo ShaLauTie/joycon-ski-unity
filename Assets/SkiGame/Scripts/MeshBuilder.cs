@@ -46,7 +46,7 @@ public class MeshBuilder
         }
         return true;
     }
-    static Vector3 Place(Vector3 q, Vector3 p, float cs, float sn, float sc)
+    public static Vector3 Place(Vector3 q, Vector3 p, float cs, float sn, float sc)
     {
         return new Vector3(p.x + q.x * cs + q.z * sn, p.y + q.y * sc, p.z + q.x * sn - q.z * cs);
     }

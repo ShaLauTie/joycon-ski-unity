@@ -211,6 +211,9 @@ async function loadModels() {
 }
 const MODELS = await loadModels();                 // 讀不到時退回程式畫的簡單模型
 const TREES = ['PineTree_Snow_1', 'PineTree_Snow_2', 'PineTree_Snow_3', 'PineTree_Snow_4', 'PineTree_Snow_5', 'PineTree_Snow_2', 'PineTree_Snow_3', 'PineTree_Snow_4', 'CommonTree_Snow_1', 'CommonTree_Snow_3', 'BirchTree_Dead_Snow_1', 'BirchTree_Dead_Snow_3'];
+const BUILDINGS = [['House_1', 7.5], ['House_2', 7.5], ['House_3', 5.5], ['Inn', 8.5], ['Mill', 11], ['Bell_Tower', 12], ['Stable', 6]];   // [模型, 高度(公尺)]
+const VPROPS = [['Well', 2.6], ['Cart', 1.9], ['Barrel', 1.1], ['Hay', 1.2], ['Bench_1', 0.8], ['Crate', 0.9], ['Bonfire_Lit', 0.9]];
+const ANIMALS = [['Deer', 1.9], ['Stag', 2.4], ['Fox', 0.85], ['Wolf', 1.05], ['Husky', 0.9], ['ShibaInu', 0.75], ['Deer', 1.9]];
 const SMALL = ['Bush_Snow_1', 'Bush_Snow_2', 'TreeStump_Snow', 'WoodLog_Snow', 'Rock_Snow_3', 'Rock_Snow_5'];
 
 // ============================================================ 模型產生(x, y, s 座標)
@@ -392,10 +395,28 @@ function buildChunk(c) {
   const mb = new Builder(), r = rng(c * 7919 + 13), R = roadNear(s0 + CHUNK / 2), nearRoad = (s, d) => Math.abs(s - R) < d;
   if (R >= s0 && R < s0 + CHUNK) buildRoad(c, R, grp, mb);
   let cabS = -1, cabX = 0;
-  if (c > 2 && c % 9 === 5 && !nearRoad(s0 + 20, 22)) { cabS = s0 + 20; cabX = Cx(cabS) + (r() < 0.5 ? -1 : 1) * (15 + r() * 6); cabin(mb, cabX, cabS, r); }
+  if (MODELS && c > 1 && c % 3 === 1 && !nearRoad(s0 + 20, 24)) {              // 村莊:一棟房子加幾樣雜物
+    const side = r() < 0.5 ? -1 : 1, b = BUILDINGS[Math.floor(r() * BUILDINGS.length)], m = MODELS[b[0]];
+    cabS = s0 + 20; cabX = Cx(cabS) + side * (16 + r() * 6);
+    mb.model(b[0], cabX, H(cabX, cabS) - 0.5, cabS, b[1] / m.h, (side > 0 ? -1 : 1) * Math.PI / 2 + (r() - 0.5) * 0.7);
+    for (let k = 0; k < 3; k++) {
+      const v = VPROPS[Math.floor(r() * VPROPS.length)], x = cabX - side * (6.5 + r() * 2.5), ps2 = cabS + (k - 1) * 3.6 + (r() - 0.5);
+      mb.model(v[0], x, H(x, ps2) - 0.05, ps2, v[1] / MODELS[v[0]].h, r() * 6.28);
+    }
+  } else if (!MODELS && c > 2 && c % 9 === 5 && !nearRoad(s0 + 20, 22)) { cabS = s0 + 20; cabX = Cx(cabS) + (r() < 0.5 ? -1 : 1) * (15 + r() * 6); cabin(mb, cabX, cabS, r); }
+  if (MODELS && c > 1 && c % 3 === 2 && !nearRoad(s0 + 30, 24)) {              // 營地:帳篷和營火
+    const side = r() < 0.5 ? -1 : 1, cs2 = s0 + 30, x = Cx(cs2) + side * (11 + r() * 4);
+    mb.model('Tent', x, H(x, cs2) - 0.1, cs2, 2.3 / MODELS.Tent.h, r() * 6.28);
+    mb.model('Bonfire_Fire', x - side * 3.2, H(x - side * 3.2, cs2 + 1.5), cs2 + 1.5, 1.0 / MODELS.Bonfire_Fire.h, r() * 6.28);
+  }
+  if (MODELS) for (let k = 0; k < 2; k++) {                                    // 動物
+    const s = s0 + r() * CHUNK, au = 7.8 + r() * 20, x = Cx(s) + (r() < 0.5 ? -au : au), a = ANIMALS[Math.floor(r() * ANIMALS.length)], yaw = r() * 6.28;
+    if (r() < 0.35 || nearRoad(s, 18) || (cabS > 0 && Math.abs(s - cabS) < 8 && Math.abs(x - cabX) < 8)) continue;
+    mb.model(a[0], x, H(x, s) - 0.03, s, a[1] / MODELS[a[0]].h, yaw);
+  }
   for (let k = 0; k < 56; k++) {
     const s = s0 + r() * CHUNK, q = r(), au = 8.5 + q * q * 62 + r() * 3, x = Cx(s) + (r() < 0.5 ? -au : au), h = 3.2 + r() * 4.6;
-    if (cabS > 0 && Math.abs(s - cabS) < 7 && Math.abs(x - cabX) < 7) continue;
+    if (cabS > 0 && Math.abs(s - cabS) < 9 && Math.abs(x - cabX) < 9) continue;
     if (nearRoad(s, 18)) continue;                                           // 賽車道上不種樹
     if (perlin(x * 0.06 + 300, s * 0.06) < 0.42 && au > 14) continue;        // 讓樹成群,留出空地
     const tn = TREES[Math.floor(r() * TREES.length)], tm = MODELS && MODELS[tn];
@@ -431,6 +452,11 @@ function buildChunk(c) {
   grp.add(mb.mesh());
   worldRoot.add(grp);
   return grp;
+}
+if (MODELS) {                                   // 天上的雲,跟著鏡頭走
+  const b = new Builder(), r = rng(4242);
+  for (let i = 0; i < 22; i++) { const a = r() * 6.28, d = 300 + r() * 220; b.model('Cloud_' + (1 + Math.floor(r() * 3)), Math.cos(a) * d, d * (0.2 + r() * 0.16), Math.sin(a) * d, 13 + r() * 13, r() * 6.28); }
+  const m = b.mesh(); m.material = new THREE.MeshLambertMaterial({ vertexColors: true, fog: false }); m.castShadow = false; m.receiveShadow = false; m.frustumCulled = false; follow.add(m);
 }
 function updateWorld(s, all) {
   const first = Math.floor((s - BEHIND) / CHUNK), last = Math.floor((s + AHEAD) / CHUNK);

@@ -106,6 +106,7 @@ public class World
 
         SetupSky();
         BuildMountains();
+        BuildClouds();
     }
 
     void SetupSky()
@@ -152,6 +153,33 @@ public class World
     }
 
     /// <summary>兩層遠山,跟著玩家移動,做出層次感。</summary>
+    /// <summary>天上的雲,跟遠山一起跟著玩家走。</summary>
+    void BuildClouds()
+    {
+        if (!Models.Loaded) return;
+        var rng = new System.Random(4242);
+        var vs = new List<Vector3>(); var cs = new List<Color>(); var ts = new List<int>();
+        Color lit = Color.white, shade = new Color(0.74f, 0.81f, 0.93f);
+        for (int i = 0; i < 22; i++)
+        {
+            float a = (float)rng.NextDouble() * 6.28f, d = 300f + (float)rng.NextDouble() * 220f;
+            var m = Models.Get("Cloud_" + (1 + rng.Next(3)));
+            Vector3 p = new Vector3(Mathf.Cos(a) * d, d * (0.2f + (float)rng.NextDouble() * 0.16f), Mathf.Sin(a) * d);
+            float sc = 13f + (float)rng.NextDouble() * 13f, yaw = (float)rng.NextDouble() * 6.28f, co = Mathf.Cos(yaw) * sc, si = Mathf.Sin(yaw) * sc;
+            if (m == null) continue;
+            for (int t = 0; t < m.idx.Length; t++)
+            {
+                Vector3 v0 = MeshBuilder.Place(m.pos[t * 3], p, co, si, sc), v1 = MeshBuilder.Place(m.pos[t * 3 + 2], p, co, si, sc), v2 = MeshBuilder.Place(m.pos[t * 3 + 1], p, co, si, sc);
+                Color col = Color.Lerp(shade, lit, Mathf.Clamp01(Vector3.Cross(v1 - v0, v2 - v0).normalized.y * 0.6f + 0.6f));
+                int k = vs.Count;
+                vs.Add(v0); vs.Add(v1); vs.Add(v2); cs.Add(col); cs.Add(col); cs.Add(col); ts.Add(k); ts.Add(k + 1); ts.Add(k + 2);
+            }
+        }
+        var mesh = new Mesh(); mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+        mesh.SetVertices(vs); mesh.SetColors(cs); mesh.SetTriangles(ts, 0); mesh.RecalculateBounds();
+        AddMesh(mountains.gameObject, "Clouds", mesh, new[] { Mats.Unlit(Color.white) }, false);
+    }
+
     void BuildMountains()
     {
         mountains = new GameObject("Mountains").transform;
@@ -302,7 +330,36 @@ public class World
         float R = RoadNear(z0 + CHUNK * 0.5f);
         if (R >= z0 && R < z0 + CHUNK) BuildRoad(c, R, go, mb);
         float cabinZ = -1, cabinX = 0;
-        if (c > 2 && c % 9 == 5 && Mathf.Abs(z0 + 20f - R) > 22f)
+        System.Func<float> rnd = () => (float)rng.NextDouble();
+        if (Models.Loaded && c > 1 && c % 3 == 1 && Mathf.Abs(z0 + 20f - R) > 24f)          // 村莊:一棟房子加幾樣雜物
+        {
+            int side = rng.Next(2) == 0 ? -1 : 1, bi = rng.Next(BUILDINGS.Length);
+            var bm = Models.Get(BUILDINGS[bi]);
+            cabinZ = z0 + 20f; cabinX = Cx(cabinZ) + side * (16f + rnd() * 6f);
+            mb.Model(bm, M_COUNT, new Vector3(cabinX, H(cabinX, cabinZ) - 0.5f, cabinZ), BUILDING_H[bi] / bm.h, (side > 0 ? -1 : 1) * Mathf.PI / 2 + (rnd() - 0.5f) * 0.7f);
+            for (int k = 0; k < 3; k++)
+            {
+                int vi = rng.Next(VPROPS.Length); var vm = Models.Get(VPROPS[vi]);
+                float x = cabinX - side * (6.5f + rnd() * 2.5f), z = cabinZ + (k - 1) * 3.6f + (rnd() - 0.5f);
+                mb.Model(vm, M_COUNT, new Vector3(x, H(x, z) - 0.05f, z), VPROP_H[vi] / vm.h, rnd() * 6.28f);
+            }
+        }
+        if (Models.Loaded && c > 1 && c % 3 == 2 && Mathf.Abs(z0 + 30f - R) > 24f)          // 營地:帳篷和營火
+        {
+            int side = rng.Next(2) == 0 ? -1 : 1; float z = z0 + 30f, x = Cx(z) + side * (11f + rnd() * 4f), fx = x - side * 3.2f;
+            var tent = Models.Get("Tent"); var fire = Models.Get("Bonfire_Fire");
+            mb.Model(tent, M_COUNT, new Vector3(x, H(x, z) - 0.1f, z), 2.3f / tent.h, rnd() * 6.28f);
+            mb.Model(fire, M_COUNT, new Vector3(fx, H(fx, z + 1.5f), z + 1.5f), 1.0f / fire.h, rnd() * 6.28f);
+        }
+        if (Models.Loaded)
+            for (int k = 0; k < 2; k++)                               // 動物
+            {
+                float z = z0 + rnd() * CHUNK, au = 7.8f + rnd() * 20f, x = Cx(z) + (rng.Next(2) == 0 ? -au : au), yaw = rnd() * 6.28f;
+                int ai = rng.Next(ANIMALS.Length); var am = Models.Get(ANIMALS[ai]);
+                if (rnd() < 0.35f || Mathf.Abs(z - R) < 18f || (cabinZ > 0 && Mathf.Abs(z - cabinZ) < 8f && Mathf.Abs(x - cabinX) < 8f)) continue;
+                mb.Model(am, M_COUNT, new Vector3(x, H(x, z) - 0.03f, z), ANIMAL_H[ai] / am.h, yaw);
+            }
+        if (!Models.Loaded && c > 2 && c % 9 == 5 && Mathf.Abs(z0 + 20f - R) > 22f)
         {
             cabinZ = z0 + 20f;
             cabinX = Cx(cabinZ) + (rng.Next(2) == 0 ? -1 : 1) * (15f + (float)rng.NextDouble() * 6f);
@@ -314,7 +371,7 @@ public class World
             float r = (float)rng.NextDouble();
             float au = 8.5f + r * r * 62f + (float)rng.NextDouble() * 3f;
             float x = Cx(z) + (rng.Next(2) == 0 ? -au : au);
-            if (cabinZ > 0 && Mathf.Abs(z - cabinZ) < 7f && Mathf.Abs(x - cabinX) < 7f) continue;
+            if (cabinZ > 0 && Mathf.Abs(z - cabinZ) < 9f && Mathf.Abs(x - cabinX) < 9f) continue;
             if (Mathf.Abs(z - R) < 18f) continue;                     // 賽車道上不種樹
             // 用雜訊讓樹成群,留出空地
             if (Mathf.PerlinNoise(x * 0.06f + 300f, z * 0.06f) < 0.36f && au > 14f) continue;
@@ -377,6 +434,12 @@ public class World
     }
 
     static readonly string[] TREES = { "PineTree_Snow_1", "PineTree_Snow_2", "PineTree_Snow_3", "PineTree_Snow_4", "PineTree_Snow_5", "PineTree_Snow_2", "PineTree_Snow_3", "PineTree_Snow_4", "CommonTree_Snow_1", "CommonTree_Snow_3", "BirchTree_Dead_Snow_1", "BirchTree_Dead_Snow_3" };
+    static readonly string[] BUILDINGS = { "House_1", "House_2", "House_3", "Inn", "Mill", "Bell_Tower", "Stable" };
+    static readonly float[] BUILDING_H = { 7.5f, 7.5f, 5.5f, 8.5f, 11f, 12f, 6f };                 // 高度(公尺)
+    static readonly string[] VPROPS = { "Well", "Cart", "Barrel", "Hay", "Bench_1", "Crate", "Bonfire_Lit" };
+    static readonly float[] VPROP_H = { 2.6f, 1.9f, 1.1f, 1.2f, 0.8f, 0.9f, 0.9f };
+    static readonly string[] ANIMALS = { "Deer", "Stag", "Fox", "Wolf", "Husky", "ShibaInu", "Deer" };
+    static readonly float[] ANIMAL_H = { 1.9f, 2.4f, 0.85f, 1.05f, 0.9f, 0.75f, 1.9f };
     static readonly string[] SMALL = { "Bush_Snow_1", "Bush_Snow_2", "TreeStump_Snow", "WoodLog_Snow", "Rock_Snow_3", "Rock_Snow_5" };
     static readonly string[] CARS = { "raceCarRed", "raceCarGreen", "raceCarOrange", "raceCarWhite" };
 
