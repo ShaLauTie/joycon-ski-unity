@@ -77,6 +77,9 @@ const STEEP_EVERY = 240, STEEP_AT = 150, STEEP_LEN = 70, STEEP_DROP = 13;
 function steepU(s) { const m = ((s % STEEP_EVERY) + STEEP_EVERY) % STEEP_EVERY; return clamp((m - STEEP_AT) / STEEP_LEN, 0, 1); }
 function steepness(s) { const u = steepU(s); return 4 * u * (1 - u); }                 // 0 = 平常,1 = 陡坡最陡處
 function Base(s) { const u = steepU(s); return -0.16 * s - STEEP_DROP * (Math.floor(s / STEEP_EVERY) + u * u * (3 - 2 * u)) + 2.5 * Math.sin(s * 0.017) + 1.2 * Math.sin(s * 0.041 + 2); }
+// 每 480 公尺有一條橫越雪道的賽車道;附近的山坡會被挖平成一條路塹
+const ROAD_EVERY = 480, ROAD_AT = 300, ROAD_HALF = 4.5;
+const roadNear = s => Math.round((s - ROAD_AT) / ROAD_EVERY) * ROAD_EVERY + ROAD_AT;
 function H(x, s) {
   const u = x - Cx(s), au = Math.abs(u);
   let h = Base(s);
@@ -88,6 +91,8 @@ function H(x, s) {
   h += (perlin(px * 0.045, ps * 0.045) - 0.5) * 9 * bank;
   h += (perlin(px * 0.15, ps * 0.15) - 0.5) * 1.8 * bank;
   h += (perlin(px * 0.5, ps * 0.5) - 0.5) * 0.35 * smooth(TRACK, TRACK + 3, au);
+  const rd = Math.abs(s - roadNear(s));
+  if (rd < 11) h = lerp(Base(s), h, smooth(5.5, 11, rd));
   return h;
 }
 function normalAt(x, s, out) {
@@ -245,6 +250,62 @@ function cabin(mb, x, s, r) {
   mb.tri(P(w / 2, wall, -d / 2), P(w / 2, wall, d / 2), P(w / 2, wall + roof * 0.86, 0), C.wood);
 }
 
+// ============================================================ 賽車道與賽車
+function roadTexture() {
+  const W = 256, Hh = 128, cv = document.createElement('canvas'); cv.width = W; cv.height = Hh;
+  const x = cv.getContext('2d'), img = x.createImageData(W, Hh), r = rng(77);
+  for (let py = 0; py < Hh; py++) for (let px = 0; px < W; px++) {
+    const u = px / W, v = py / Hh, e = Math.min(v, 1 - v); let c = [0.17 + r() * 0.05, 0.17 + r() * 0.05, 0.19 + r() * 0.05];
+    if (e < 0.075) c = Math.floor(u * 4) % 2 ? [0.92, 0.92, 0.92] : [0.85, 0.12, 0.1];          // 紅白路緣石
+    else if (e > 0.10 && e < 0.125) c = [0.95, 0.95, 0.95];
+    else if (Math.abs(v - 0.5) < 0.018 && u < 0.5) c = [0.98, 0.8, 0.15];
+    img.data.set([c[0] * 255, c[1] * 255, c[2] * 255, 255], (py * W + px) * 4);
+  }
+  x.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return t;
+}
+const roadMat = new THREE.MeshLambertMaterial({ map: roadTexture(), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12 });
+const CAR_COLORS = [0xe01b1b, 0x1b6fe0, 0xf5c518, 0x18b05a, 0xf26a1b, 0xffffff];
+const carGeo = { box: new THREE.BoxGeometry(1, 1, 1), wheel: new THREE.CylinderGeometry(0.34, 0.34, 0.3, 14).rotateX(Math.PI / 2) }, carDark = new THREE.MeshLambertMaterial({ color: 0x15151a });
+function makeCar(color) {                       // 車頭朝 +x
+  const g = new THREE.Group(), m = new THREE.MeshPhongMaterial({ color, shininess: 80, specular: 0xffffff });
+  const b = (mat, sx, sy, sz, x, y, z) => { const o = new THREE.Mesh(carGeo.box, mat); o.scale.set(sx, sy, sz); o.position.set(x, y, z); o.castShadow = true; g.add(o); };
+  b(m, 2.7, 0.34, 1.0, 0, 0.42, 0); b(m, 1.4, 0.2, 0.42, 1.9, 0.36, 0); b(m, 0.12, 0.08, 1.5, 2.5, 0.3, 0);       // 車身、車鼻、前翼
+  b(carDark, 0.8, 0.3, 0.6, -0.1, 0.72, 0); b(m, 0.5, 0.42, 0.5, -0.75, 0.78, 0);                                 // 座艙、進氣口
+  b(carDark, 0.08, 0.5, 0.08, -1.45, 0.8, 0.45); b(carDark, 0.08, 0.5, 0.08, -1.45, 0.8, -0.45); b(m, 0.5, 0.06, 1.4, -1.5, 1.05, 0);   // 尾翼
+  for (const [wx, wz] of [[1.25, 0.68], [1.25, -0.68], [-1.1, 0.7], [-1.1, -0.7]]) { const w = new THREE.Mesh(carGeo.wheel, carDark); w.position.set(wx, 0.34, wz); w.castShadow = true; g.add(w); }
+  return g;
+}
+const roads = [];
+function buildRoad(c, R, grp, mb) {
+  const cx = Cx(R), pos = [], uv = [], idx = [];
+  for (let i = 0, x = -78; x <= 78; x += 6, i++) {
+    for (const [ds, v] of [[-ROAD_HALF, 0], [ROAD_HALF, 1]]) { pos.push(cx + x, Base(R + ds) + 0.05, -(R + ds)); uv.push(x / 8, v); }
+    if (x < 78) idx.push(i * 2, i * 2 + 2, i * 2 + 1, i * 2 + 1, i * 2 + 2, i * 2 + 3);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, roadMat); m.receiveShadow = true; grp.add(m);
+  const rd = { c, R, cx, cars: [] }, r = rng(R + 5);
+  for (let k = 0; k < 5; k++) {
+    const dir = k % 2 ? -1 : 1, car = makeCar(CAR_COLORS[Math.floor(r() * CAR_COLORS.length)]);
+    if (dir < 0) car.rotation.y = Math.PI;
+    grp.add(car); rd.cars.push({ car, dir, v: 26 + r() * 14, off: r() * 150, sLane: R + dir * 2.1 });
+  }
+  roads.push(rd);
+  for (const sd of [-1, 1]) mb.box([cx + sd * 76, Base(R) + 3, R], [9, 8, 14], 0, C.dark);                       // 兩端的隧道口
+  // 跳台前的黑白格旗拱門
+  const as = R - 17, acx = Cx(as), ay = Base(as);
+  for (const sd of [-1, 1]) mb.box([acx + sd * 7.6, ay + 3.2, as], [0.35, 6.4, 0.35], 0, C.dark);
+  for (let i = 0; i < 12; i++) for (let j = 0; j < 2; j++) mb.box([acx - 6.9 + i * 1.254, ay + 5.4 + j * 0.62, as], [1.254, 0.62, 0.12], 0, (i + j) % 2 ? C.dark : C.snow);
+}
+function updateRoads(t) {
+  for (const rd of roads) for (const c of rd.cars) {
+    const x = rd.cx + c.dir * (((t * c.v + c.off) % 150) - 75);
+    c.car.position.set(x, Base(c.sLane) + 0.06, -c.sLane);
+  }
+}
+
 // ============================================================ 地形分塊
 const chunks = new Map(), worldRoot = new THREE.Group(); scene.add(worldRoot);
 const _n = new THREE.Vector3();
@@ -284,21 +345,25 @@ function buildChunk(c) {
   m = new THREE.Mesh(g, trackMat); m.receiveShadow = true; grp.add(m);
 
   // 樹、岩石、小屋、旗子、拱門
-  const mb = new Builder(), r = rng(c * 7919 + 13);
+  const mb = new Builder(), r = rng(c * 7919 + 13), R = roadNear(s0 + CHUNK / 2), nearRoad = (s, d) => Math.abs(s - R) < d;
+  if (R >= s0 && R < s0 + CHUNK) buildRoad(c, R, grp, mb);
   let cabS = -1, cabX = 0;
-  if (c > 2 && c % 9 === 5) { cabS = s0 + 20; cabX = Cx(cabS) + (r() < 0.5 ? -1 : 1) * (15 + r() * 6); cabin(mb, cabX, cabS, r); }
+  if (c > 2 && c % 9 === 5 && !nearRoad(s0 + 20, 22)) { cabS = s0 + 20; cabX = Cx(cabS) + (r() < 0.5 ? -1 : 1) * (15 + r() * 6); cabin(mb, cabX, cabS, r); }
   for (let k = 0; k < 56; k++) {
     const s = s0 + r() * CHUNK, q = r(), au = 8.5 + q * q * 62 + r() * 3, x = Cx(s) + (r() < 0.5 ? -au : au), h = 3.2 + r() * 4.6;
     if (cabS > 0 && Math.abs(s - cabS) < 7 && Math.abs(x - cabX) < 7) continue;
+    if (nearRoad(s, 14)) continue;                                           // 賽車道上不種樹
     if (perlin(x * 0.06 + 300, s * 0.06) < 0.42 && au > 14) continue;        // 讓樹成群,留出空地
     pine(mb, x, H(x, s), s, h, r);
   }
   for (let k = 0; k < 5; k++) {
     const s = s0 + r() * CHUNK, au = 9 + r() * 45, x = Cx(s) + (r() < 0.5 ? -au : au), z = 0.7 + r() * 1.6, y = H(x, s);
+    if (nearRoad(s, 14)) continue;
     mb.blob([x, y + z * 0.25, s], [z * 1.2, z * 0.8, z], r, 0.45, C.rock);
     mb.blob([x, y + z * 0.78, s], [z * 0.95, z * 0.36, z * 0.8], r, 0.25, C.snow);
   }
   for (let s = s0; s < s0 + CHUNK - 0.1; s += 20) {
+    if (nearRoad(s, 8)) continue;
     const colr = Math.round(s / 20) % 2 === 0 ? C.red : C.blue;
     for (const sd of [-1, 1]) {
       const x = Cx(s) + sd * (TRACK + 0.7), y = H(x, s);
@@ -319,7 +384,7 @@ function buildChunk(c) {
 function updateWorld(s, all) {
   const first = Math.floor((s - BEHIND) / CHUNK), last = Math.floor((s + AHEAD) / CHUNK);
   for (let c = first; c <= last; c++) { if (chunks.has(c)) continue; chunks.set(c, buildChunk(c)); if (!all) break; }
-  for (const [k, grp] of chunks) if (k < first) { grp.traverse(o => o.geometry && o.geometry.dispose()); worldRoot.remove(grp); chunks.delete(k); }
+  for (const [k, grp] of chunks) if (k < first) { grp.traverse(o => o.geometry && o.geometry.dispose()); worldRoot.remove(grp); chunks.delete(k); for (let i = roads.length - 1; i >= 0; i--) if (roads[i].c === k) roads.splice(i, 1); }
 }
 
 // ============================================================ 滑雪者(本地座標:z 朝前)
@@ -544,12 +609,12 @@ function makeMagnet() {
 }
 function makeShieldItem() { const g = new THREE.Group(); g.add(new THREE.Mesh(new THREE.SphereGeometry(0.42, 18, 14), bubbleMat), new THREE.Mesh(new THREE.IcosahedronGeometry(0.2), L(0xffffff)), haloOf(0x5fb8ff, 1.8)); return g; }
 // 跳台:一個楔形,貼著地形建立
-function makeRamp(x, s) {
-  const w = 1.25, len = 3.2, hgt = 1.05, P = (lx, ls, ly) => [x + lx, H(x + lx, s + ls) + ly, -(s + ls)];
+function makeRamp(x, s, w = 1.25) {
+  const len = 3.2, hgt = 1.05, P = (lx, ls, ly) => [x + lx, H(x + lx, s + ls) + ly, -(s + ls)];
   const pos = [], col = [], tri = (a, b, c, k) => { for (const v of [a, b, c]) { pos.push(...v); col.push(...k); } }, quad = (a, b, c, d, k) => { tri(a, b, c, k); tri(a, c, d, k); };
   const N = 6;
   for (let i = 0; i < N; i++) {                              // 斜面分段上色成箭頭條紋
-    const t0 = i / N, t1 = (i + 1) / N, k = i % 2 ? [1, 1, 1] : [1, 0.5, 0.08];
+    const t0 = i / N, t1 = (i + 1) / N, k = i % 2 ? [1, 1, 1] : (w > 2 ? [0.9, 0.1, 0.1] : [1, 0.5, 0.08]);
     quad(P(-w, len * t0, hgt * t0 * t0 + 0.03), P(w, len * t0, hgt * t0 * t0 + 0.03), P(w, len * t1, hgt * t1 * t1 + 0.03), P(-w, len * t1, hgt * t1 * t1 + 0.03), k);
   }
   const side = [0.16, 0.22, 0.36];
@@ -783,22 +848,22 @@ function recalibrate(zero) {
 function clearItems() { for (const it of items) scene.remove(it.obj); items.length = 0; }
 // ---- 連擊、道具、跳台、關卡 ----
 const AIR_DUR = 1.15, AIR_H = 2.8, GATE = 320;
-let boostT = 0, combo = 0, comboT = 0, magnetT = 0, shield = false, air = 0, airT = -1, stage = 0, distAcc = 0, nextGate = 0, jumps = 0;
+let airH = 2.8, crossing = false, lastRoad = -1, warnedRoad = -1, boostT = 0, combo = 0, comboT = 0, magnetT = 0, shield = false, air = 0, airT = -1, stage = 0, distAcc = 0, nextGate = 0, jumps = 0;
 const mult = () => 1 + Math.min(4, Math.floor(combo / 5));
 function startRun() {
   sfxTone([523, 784, 1047], 0.08, 0.18);
   clearItems(); score = 0; coins = 0; lives = 3; playT = 0; invuln = 0; coinLane = 1; coinRun = 0; rowIndex = 0; nextRowS = ps + 70;
-  boostT = 0; combo = 0; comboT = 0; magnetT = 0; shield = false; air = 0; airT = -1; stage = 0; distAcc = 0; jumps = 0;
+  airH = AIR_H; crossing = false; lastRoad = -1; warnedRoad = -1; boostT = 0; combo = 0; comboT = 0; magnetT = 0; shield = false; air = 0; airT = -1; stage = 0; distAcc = 0; jumps = 0;
   nextGate = (Math.floor((ps - 10) / GATE) + 1) * GATE + 10;
   go('playing');
 }
 const MAKE = { coin: makeCoin, bomb: makeBomb, gem: makeGem, heart: makeHeart, magnet: makeMagnet, shield: makeShieldItem };
-function addItem(type, ln, s, h = 0) {
+function addItem(type, ln, s, h = 0, wide = false) {
   const x = Cx(s) + (ln - 1) * LANE; let obj;
-  if (type === 'ramp') obj = makeRamp(x, s);
+  if (type === 'ramp') obj = makeRamp(x, s, wide ? 4.3 : 1.25);
   else { obj = MAKE[type](); obj.position.set(x, H(x, s) + (type === 'bomb' ? 0 : 0.95) + h, -s); }
   scene.add(obj);
-  items.push({ obj, type, x, s, h, spin: Math.random() * 6.28, used: false });
+  items.push({ obj, type, x, s, h, wide, spin: Math.random() * 6.28, used: false });
 }
 function pickPower() {
   const r = Math.random();
@@ -809,6 +874,12 @@ function pickPower() {
 }
 function spawnRow() {
   const s = nextRowS;
+  // 賽車道:前方放一整排跳台(三道都能跳),賽車道前後不放其他東西
+  const R = ROAD_AT + ROAD_EVERY * Math.ceil((s - 14 - ROAD_AT) / ROAD_EVERY);
+  if (s > R - 26) {
+    if (lastRoad !== R) { lastRoad = R; addItem('ramp', 1, R - 10.8, 0, true); }
+    nextRowS = R + 16; return;
+  }
   if (coinRun <= 0) { coinLane = clamp(coinLane + Math.floor(Math.random() * 3) - 1, 0, 2); coinRun = 3 + Math.floor(Math.random() * 4); }
   coinRun--;
   const diff = invLerp(0, 90, playT);
@@ -829,18 +900,22 @@ function burst(fx, p, n, spd, life, color) {
     fx.emit(p, [Math.cos(a) * Math.cos(e) * k, Math.sin(e) * k + 1.5, Math.sin(a) * Math.cos(e) * k - speed * 0.5], life * (0.6 + Math.random() * 0.4), color(i));
   }
 }
-function takeoff(ln) {
+function takeoff(ln, road) {
   airT = 0; jumps++; sfxTone([392, 523, 784], 0.06); sfxNoise(0.5, 1200, 0.25, 'bandpass');
-  for (const t of [0.25, 0.42, 0.58, 0.75]) addItem('coin', ln, ps + speed * AIR_DUR * t, 4 * AIR_H * t * (1 - t));   // 空中的金幣沿著跳躍弧線
+  airH = road ? 3.8 : AIR_H; crossing = road;
+  if (road) { ln = lane; sfxTone([240, 200, 150, 110, 90], 0.12, 0.2, 'sawtooth'); }      // 賽車呼嘯而過
+  for (const t of [0.25, 0.42, 0.58, 0.75]) addItem('coin', ln, ps + speed * AIR_DUR * t, 4 * airH * t * (1 - t));   // 空中的金幣沿著跳躍弧線
 }
 // 每個畫格:跳躍、連擊計時、里程分數、過關
 function updateRun(dt, px, py) {
   if (airT >= 0) {
     airT += dt; const t = airT / AIR_DUR;
-    if (t >= 1) { airT = -1; air = 0; boostT = 2.5; sfxNoise(0.25, 500, 0.6); score += 20 * mult(); setNotice(`漂亮落地 +${20 * mult()}`); burst(spray, [px, py + 0.2, -ps], 30, 6, 0.6, () => [1, 1, 1, 0.9]); }
-    else air = 4 * AIR_H * t * (1 - t);
+    if (t >= 1) { const pts = (crossing ? 50 : 20) * mult(); airT = -1; air = 0; boostT = 2.5; sfxNoise(0.25, 500, 0.6); score += pts; setNotice(crossing ? `飛越賽車道!+${pts}` : `漂亮落地 +${pts}`); crossing = false; burst(spray, [px, py + 0.2, -ps], 30, 6, 0.6, () => [1, 1, 1, 0.9]); }
+    else air = 4 * airH * t * (1 - t);
   }
   if (phase !== 'playing') return;
+  const nr = roadNear(ps + 60);
+  if (warnedRoad !== nr && nr - ps < 120 && nr - ps > 20) { warnedRoad = nr; setNotice('⚠ 前方賽車道!整排都是跳台,衝過去飛越'); sfxTone([880, 660, 880, 660], 0.12, 0.16, 'square'); }
   if (comboT > 0) { comboT -= dt; if (comboT <= 0) combo = 0; }
   if (magnetT > 0) magnetT -= dt;
   distAcc += speed * dt; while (distAcc >= 10) { distAcc -= 10; score += 1; }
@@ -860,7 +935,7 @@ function updateItems(dt, px) {
     const p = ty === 'ramp' ? [it.x, H(it.x, it.s) + 1, -it.s] : [it.obj.position.x, it.obj.position.y + (ty === 'bomb' ? 0.5 : 0), it.obj.position.z];
     let hit = false;
     if (ty === 'ramp') {
-      if (!it.used && airT < 0 && phase === 'playing' && ps > it.s + 0.8 && ps < it.s + 3.4 && Math.abs(it.x - px) < 1.25) { it.used = true; takeoff(Math.round((it.x - Cx(it.s)) / LANE) + 1); }
+      if (!it.used && airT < 0 && phase === 'playing' && ps > it.s + 0.8 && ps < it.s + 3.4 && Math.abs(it.x - px) < (it.wide ? 4.8 : 1.25)) { it.used = true; takeoff(Math.round((it.x - Cx(it.s)) / LANE) + 1, it.wide); }
     } else if (good && near && Math.abs(air - it.h) < 1.4) {
       hit = true;
       if (ty === 'coin') { coins++; combo++; comboT = 3; score += 10 * mult(); burst(sparks, p, 8, 3, 0.4, () => [1, 0.8 + Math.random() * 0.2, 0.2 + Math.random() * 0.3]); sfxCoin(combo); }
@@ -1016,6 +1091,7 @@ function frame(now) {
   updateItems(dt, px);
   spray.update(dt); sparks.update(dt); smoke.update(dt);
   updateWorld(ps, false);
+  updateRoads(now / 1000);
   hud();
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
@@ -1024,7 +1100,7 @@ updateWorld(0, true);
 requestAnimationFrame(frame);
 
 // 測試用
-window.__ski = { joy, makeCalib, recalibrate, setMode, setStance, give: (t, ln = 1, d = 14) => addItem(t, ln, ps + d), get audio() { return { state: actx && actx.state, carve: carveGain && carveGain.gain.value, wind: windGain && windGain.gain.value, music: musicBus && musicBus.gain.value, musicStep, muted }; }, get state() { return { phase, ps, lane, laneX, score, coins, lives, speed, tilt, combo, mult: mult(), magnetT, shield, air, jumps, stage, items: items.length, chunks: chunks.size }; }, set: o => { if (o.ps != null) ps = o.ps; if (o.playT != null) playT = o.playT; } };
+window.__ski = { joy, makeCalib, recalibrate, setMode, setStance, give: (t, ln = 1, d = 14) => addItem(t, ln, ps + d), get audio() { return { state: actx && actx.state, carve: carveGain && carveGain.gain.value, wind: windGain && windGain.gain.value, music: musicBus && musicBus.gain.value, musicStep, muted }; }, get state() { return { roadAhead: roadNear(ps + 60) - ps, crossing, phase, ps, lane, laneX, score, coins, lives, speed, tilt, combo, mult: mult(), magnetT, shield, air, jumps, stage, items: items.length, chunks: chunks.size }; }, set: o => { if (o.ps != null) ps = o.ps; if (o.playT != null) playT = o.playT; } };
 </script>
 </body>
 </html>
