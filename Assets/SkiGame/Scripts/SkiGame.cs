@@ -24,7 +24,9 @@ public class SkiGame : MonoBehaviour
     string CalibKey { get { return board ? "ski_calib_board_v1" : "ski_calib_v1"; } }
     Transform boardBody, rider; TrailRenderer[] trails = new TrailRenderer[2];
 
-    class Item { public GameObject go; public bool bomb; public float x, z, spin; }
+    enum Kind { Coin, Bomb, Gem, Heart, Magnet, Shield, Ramp }
+    class Item { public GameObject go; public Kind kind; public float x, z, h, spin; public bool used; public Transform spark; }
+    const float AIR_DUR = 1.15f, AIR_H = 2.8f, GATE = 320f;
 
     World world;
     JoyCon joy;
@@ -32,8 +34,11 @@ public class SkiGame : MonoBehaviour
     Transform player, body;
     Renderer[] playerRenderers;
     ParticleSystem snowFx, sprayFx, coinFx, boomFx;
-    AudioSource audioSrc; AudioClip coinClip, boomClip;
-    GameObject coinProto, bombProto;
+    AudioSource audioSrc; AudioClip coinClip, boomClip, jumpClip, powerClip, gateClip;
+    GameObject coinProto, bombProto, gemProto, heartProto, magnetProto, shieldProto, bubble;
+    Material[] rampMats;
+    int combo, stage, jumps; float comboT, magnetT, air, airT = -1f, distAcc, nextGate, leanCur; bool shield;
+    int Mult { get { return 1 + Mathf.Min(4, combo / 5); } }
     readonly List<Item> items = new List<Item>();
 
     Phase phase = Phase.Boot;
@@ -193,6 +198,7 @@ public class SkiGame : MonoBehaviour
     {
         boardBody = new GameObject("BoardBody").transform;
         boardBody.SetParent(player, false);
+        boardBody.localScale = Vector3.one * 1.35f;
         rider = new GameObject("Rider").transform;
         rider.SetParent(boardBody, false);
         var jacket = Mats.Lit(new Color(0.09f, 0.64f, 0.42f), 0.35f);
@@ -320,6 +326,42 @@ public class SkiGame : MonoBehaviour
         Part(PrimitiveType.Cylinder, bombProto.transform, new Vector3(0.06f, 1.14f, 0), new Vector3(0.05f, 0.13f, 0.05f), new Vector3(0, 0, -25), rope);
         Part(PrimitiveType.Sphere, bombProto.transform, new Vector3(0.12f, 1.27f, 0), Vector3.one * 0.16f, Vector3.zero, spark).name = "Spark";
         bombProto.SetActive(false);
+
+        // 寶石、愛心、磁鐵、護盾
+        gemProto = new GameObject("Gem"); gemProto.transform.SetParent(hidden, false);
+        Part(PrimitiveType.Cube, gemProto.transform, Vector3.zero, new Vector3(0.5f, 0.5f, 0.5f), new Vector3(35.26f, 45f, 0), Mats.Lit(new Color(0.2f, 0.88f, 1f), 0.9f, 0.2f, null, new Color(0.05f, 0.5f, 0.7f)));
+        gemProto.SetActive(false);
+
+        heartProto = new GameObject("Heart"); heartProto.transform.SetParent(hidden, false);
+        var red = Mats.Lit(new Color(1f, 0.2f, 0.33f), 0.8f, 0f, null, new Color(0.5f, 0.03f, 0.1f));
+        Part(PrimitiveType.Cube, heartProto.transform, new Vector3(0, -0.05f, 0), new Vector3(0.42f, 0.42f, 0.22f), new Vector3(0, 0, 45), red);
+        Part(PrimitiveType.Sphere, heartProto.transform, new Vector3(-0.15f, 0.10f, 0), new Vector3(0.44f, 0.44f, 0.24f), Vector3.zero, red);
+        Part(PrimitiveType.Sphere, heartProto.transform, new Vector3(0.15f, 0.10f, 0), new Vector3(0.44f, 0.44f, 0.24f), Vector3.zero, red);
+        heartProto.SetActive(false);
+
+        magnetProto = new GameObject("Magnet"); magnetProto.transform.SetParent(hidden, false);
+        var magRed = Mats.Lit(new Color(0.9f, 0.13f, 0.13f), 0.7f, 0.2f, null, new Color(0.4f, 0.03f, 0.03f));
+        var magTip = Mats.Lit(new Color(0.96f, 0.96f, 0.98f), 0.6f);
+        Part(PrimitiveType.Cube, magnetProto.transform, new Vector3(0, -0.22f, 0), new Vector3(0.74f, 0.2f, 0.2f), Vector3.zero, magRed);
+        for (int sd = -1; sd <= 1; sd += 2)
+        {
+            Part(PrimitiveType.Cube, magnetProto.transform, new Vector3(sd * 0.27f, 0.02f, 0), new Vector3(0.2f, 0.42f, 0.2f), Vector3.zero, magRed);
+            Part(PrimitiveType.Cube, magnetProto.transform, new Vector3(sd * 0.27f, 0.31f, 0), new Vector3(0.2f, 0.16f, 0.2f), Vector3.zero, magTip);
+        }
+        magnetProto.SetActive(false);
+
+        shieldProto = new GameObject("ShieldItem"); shieldProto.transform.SetParent(hidden, false);
+        Part(PrimitiveType.Sphere, shieldProto.transform, Vector3.zero, Vector3.one * 0.8f, Vector3.zero, Mats.Lit(new Color(0.35f, 0.7f, 1f), 0.9f, 0.1f, null, new Color(0.08f, 0.25f, 0.6f)));
+        Part(PrimitiveType.Cube, shieldProto.transform, Vector3.zero, new Vector3(0.9f, 0.12f, 0.12f), Vector3.zero, magTip);
+        Part(PrimitiveType.Cube, shieldProto.transform, Vector3.zero, new Vector3(0.12f, 0.9f, 0.12f), Vector3.zero, magTip);
+        shieldProto.SetActive(false);
+
+        // 玩家身上的護盾泡泡
+        bubble = Part(PrimitiveType.Sphere, player, new Vector3(0, 1.1f, 0), Vector3.one * 2.6f, Vector3.zero, Mats.Unlit(new Color(0.4f, 0.72f, 1f, 0.28f)));
+        bubble.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        bubble.SetActive(false);
+
+        rampMats = new[] { Mats.Lit(new Color(1f, 0.5f, 0.08f), 0.4f), Mats.Lit(Color.white, 0.4f), Mats.Lit(new Color(0.16f, 0.22f, 0.36f), 0.3f) };
     }
 
     void BuildAudio()
@@ -344,6 +386,26 @@ public class SkiGame : MonoBehaviour
             b[i] = (lp * 1.6f + Mathf.Sin(t * 70f * Mathf.PI * 2) * 0.6f) * Mathf.Exp(-t * 6f) * 0.6f;
         }
         boomClip = AudioClip.Create("boom", b.Length, 1, SR, false); boomClip.SetData(b, 0);
+        jumpClip = Tone("jump", new[] { 392f, 523f, 784f }, 0.06f);
+        powerClip = Tone("power", new[] { 523f, 784f, 1047f }, 0.07f);
+        gateClip = Tone("gate", new[] { 523f, 659f, 784f, 1047f }, 0.09f);
+    }
+
+    static AudioClip Tone(string name, float[] freqs, float step)
+    {
+        const int SR = 44100;
+        float len = freqs.Length * step + 0.3f;
+        var d = new float[(int)(SR * len)];
+        float ph = 0;
+        for (int i = 0; i < d.Length; i++)
+        {
+            float t = i / (float)SR;
+            float f = freqs[Mathf.Min(freqs.Length - 1, (int)(t / step))];
+            ph += f / SR;
+            d[i] = (Mathf.Abs(Mathf.Repeat(ph, 1f) * 4f - 2f) - 1f) * Mathf.Exp(-t * 5f) * 0.3f;      // 三角波
+        }
+        var c = AudioClip.Create(name, d.Length, 1, SR, false); c.SetData(d, 0);
+        return c;
     }
 
     // ======================== 每個畫格 ========================
@@ -392,6 +454,8 @@ public class SkiGame : MonoBehaviour
             while (nextRowZ < pz + 150f) SpawnRow();
             if (invuln > 0) invuln -= dt;
         }
+        float curX = World.Cx(pz) + laneX;
+        UpdateRun(dt, new Vector3(curX, World.H(curX, pz), pz));
         UpdateItems(dt);
         PlaceAll(dt);
         world.Update(player.position, false);
@@ -473,16 +537,33 @@ public class SkiGame : MonoBehaviour
         score = 0; coins = 0; lives = 3; playT = 0; invuln = 0;
         coinLane = 1; coinRun = 0; rowIndex = 0;
         nextRowZ = pz + 70f;
+        combo = 0; comboT = 0; magnetT = 0; shield = false; air = 0; airT = -1f; stage = 0; distAcc = 0; jumps = 0;
+        nextGate = (Mathf.Floor((pz - 10f) / GATE) + 1) * GATE + 10f;
         Go(Phase.Playing);
     }
 
     void ClearItems()
     {
-        foreach (var it in items) Destroy(it.go);
+        foreach (var it in items) Remove(it);
         items.Clear();
     }
 
-    // ======================== 金幣與炸彈 ========================
+    void Remove(Item it)
+    {
+        if (it.kind == Kind.Ramp) { var mf = it.go.GetComponent<MeshFilter>(); if (mf != null) Destroy(mf.sharedMesh); }
+        Destroy(it.go);
+    }
+
+    // ======================== 金幣、炸彈、道具、跳台 ========================
+    Kind PickPower()
+    {
+        float r = Random.value;
+        if (lives < 3 && r < 0.3f) return Kind.Heart;
+        if (r < 0.55f) return Kind.Magnet;
+        if (r < 0.8f && !shield) return Kind.Shield;
+        return Kind.Gem;
+    }
+
     void SpawnRow()
     {
         float z = nextRowZ;
@@ -492,31 +573,87 @@ public class SkiGame : MonoBehaviour
             coinRun = Random.Range(3, 7);
         }
         coinRun--;
-        AddItem(false, coinLane, z);
         float diff = Mathf.InverseLerp(0, 90f, playT);
-        if (rowIndex % 2 == 1 && Random.value < Mathf.Lerp(0.35f, 0.75f, diff))
+        if (rowIndex > 4 && rowIndex % 9 == 5) AddItem(Kind.Ramp, coinLane, z, 0);       // 跳台那一排不放炸彈
+        else
         {
-            int a = (coinLane + 1 + Random.Range(0, 2)) % 3;      // 炸彈一定不會放在金幣那一道
-            AddItem(true, a, z);
-            if (Random.value < Mathf.Lerp(0.1f, 0.45f, diff))
+            AddItem(rowIndex > 2 && rowIndex % 7 == 3 ? PickPower() : Kind.Coin, coinLane, z, 0);
+            if (rowIndex % 2 == 1 && Random.value < Mathf.Lerp(0.35f, 0.75f, diff))
             {
-                int b = 3 - a - coinLane;
-                AddItem(true, b, z);
+                int a = (coinLane + 1 + Random.Range(0, 2)) % 3;      // 炸彈一定不會放在金幣那一道
+                AddItem(Kind.Bomb, a, z, 0);
+                if (Random.value < Mathf.Lerp(0.1f, 0.45f, diff)) AddItem(Kind.Bomb, 3 - a - coinLane, z, 0);
             }
         }
         rowIndex++;
         nextRowZ += Mathf.Max(9f, speed * 0.5f);
     }
 
-    void AddItem(bool bomb, int ln, float z)
+    void AddItem(Kind kind, int ln, float z, float h)
     {
-        var it = new Item { bomb = bomb, z = z };
+        var it = new Item { kind = kind, z = z, h = h };
         it.x = World.Cx(z) + (ln - 1) * World.LANE;
-        it.go = Instantiate(bomb ? bombProto : coinProto, transform);
-        it.go.transform.position = new Vector3(it.x, World.H(it.x, z) + (bomb ? 0f : 0.95f), z);
+        if (kind == Kind.Ramp) it.go = BuildRamp(it.x, z);
+        else
+        {
+            GameObject proto = kind == Kind.Bomb ? bombProto : kind == Kind.Gem ? gemProto : kind == Kind.Heart ? heartProto
+                             : kind == Kind.Magnet ? magnetProto : kind == Kind.Shield ? shieldProto : coinProto;
+            it.go = Instantiate(proto, transform);
+            it.go.transform.position = new Vector3(it.x, World.H(it.x, z) + (kind == Kind.Bomb ? 0f : 0.95f) + h, z);
+            it.go.SetActive(true);
+            if (kind == Kind.Bomb) it.spark = it.go.transform.Find("Spark");
+        }
         it.spin = Random.value * 360f;
-        it.go.SetActive(true);
         items.Add(it);
+    }
+
+    /// <summary>跳台:貼著地形的楔形,斜面是橘白相間的條紋。</summary>
+    GameObject BuildRamp(float x, float z)
+    {
+        const float w = 1.25f, len = 3.2f, hgt = 1.05f; const int N = 6;
+        var mb = new MeshBuilder(3);
+        System.Func<float, float, float, Vector3> P = (lx, lz, ly) => new Vector3(x + lx, World.H(x + lx, z + lz) + ly, z + lz);
+        for (int i = 0; i < N; i++)
+        {
+            float t0 = i / (float)N, t1 = (i + 1) / (float)N, y0 = hgt * t0 * t0 + 0.03f, y1 = hgt * t1 * t1 + 0.03f;
+            mb.Quad(i % 2, P(-w, len * t0, y0), P(w, len * t0, y0), P(w, len * t1, y1), P(-w, len * t1, y1), new Vector3(0, 1, -0.3f));
+            for (int sd = -1; sd <= 1; sd += 2)
+                mb.Quad(2, P(sd * w, len * t0, -0.3f), P(sd * w, len * t0, y0), P(sd * w, len * t1, y1), P(sd * w, len * t1, -0.3f), new Vector3(sd, 0, 0));
+        }
+        mb.Quad(2, P(-w, len, -0.3f), P(w, len, -0.3f), P(w, len, hgt + 0.03f), P(-w, len, hgt + 0.03f), Vector3.forward);
+        var go = new GameObject("Ramp");
+        go.transform.SetParent(transform, false);
+        go.AddComponent<MeshFilter>().sharedMesh = mb.Build();
+        go.AddComponent<MeshRenderer>().sharedMaterials = rampMats;
+        return go;
+    }
+
+    void Takeoff(int ln)
+    {
+        airT = 0; jumps++;
+        audioSrc.PlayOneShot(jumpClip, 0.8f);
+        foreach (float t in new[] { 0.25f, 0.42f, 0.58f, 0.75f })                      // 空中的金幣沿著跳躍弧線
+            AddItem(Kind.Coin, ln, pz + speed * AIR_DUR * t, 4 * AIR_H * t * (1 - t));
+    }
+
+    /// <summary>跳躍、連擊計時、里程分數、過關。</summary>
+    void UpdateRun(float dt, Vector3 pos)
+    {
+        if (airT >= 0)
+        {
+            airT += dt; float t = airT / AIR_DUR;
+            if (t >= 1)
+            {
+                airT = -1f; air = 0; score += 20 * Mult; Notice("漂亮落地 +" + 20 * Mult);
+                coinFx.transform.position = pos + Vector3.up * 0.3f; coinFx.Emit(20);
+            }
+            else air = 4 * AIR_H * t * (1 - t);
+        }
+        if (phase != Phase.Playing) return;
+        if (comboT > 0) { comboT -= dt; if (comboT <= 0) combo = 0; }
+        if (magnetT > 0) magnetT -= dt;
+        distAcc += speed * dt; while (distAcc >= 10f) { distAcc -= 10f; score += 1; }
+        if (pz >= nextGate) { nextGate += GATE; stage++; score += 100; Notice("第 " + stage + " 關通過!+100"); audioSrc.PlayOneShot(gateClip, 0.8f); }
     }
 
     void UpdateItems(float dt)
@@ -525,31 +662,55 @@ public class SkiGame : MonoBehaviour
         for (int i = items.Count - 1; i >= 0; i--)
         {
             var it = items[i];
-            if (it.bomb)
+            bool good = it.kind != Kind.Bomb && it.kind != Kind.Ramp;
+            if (it.kind == Kind.Bomb)
             {
                 float pulse = 0.8f + 0.5f * Mathf.Abs(Mathf.Sin(Time.time * 9f + it.spin));
-                var sp = it.go.transform.Find("Spark"); if (sp != null) sp.localScale = Vector3.one * 0.16f * pulse;
+                if (it.spark != null) it.spark.localScale = Vector3.one * 0.16f * pulse;
             }
-            else
+            else if (good)
             {
                 it.spin += 200f * dt;
                 it.go.transform.rotation = Quaternion.Euler(0, it.spin, 0);
             }
-            bool hit = phase == Phase.Playing && Mathf.Abs(it.z - pz) < 1.0f && Mathf.Abs(it.x - px) < 1.1f;
-            if (hit && !it.bomb)
+            if (magnetT > 0 && (it.kind == Kind.Coin || it.kind == Kind.Gem) && it.z > pz - 1f && it.z - pz < 26f)   // 磁鐵:把前方的金幣吸過來
             {
-                coins++; score += 10;
-                coinFx.transform.position = it.go.transform.position; coinFx.Emit(14);
-                audioSrc.PlayOneShot(coinClip, 0.7f);
+                float k = 1f - Mathf.Exp(-7f * dt);
+                it.x = Mathf.Lerp(it.x, px, k); it.h = Mathf.Lerp(it.h, air, k);
+                it.go.transform.position = new Vector3(it.x, World.H(it.x, it.z) + 0.95f + it.h, it.z);
             }
-            else if (hit && it.bomb)
+            bool near = phase == Phase.Playing && Mathf.Abs(it.z - pz) < 1.0f && Mathf.Abs(it.x - px) < 1.1f;
+            bool hit = false;
+            if (it.kind == Kind.Ramp)
             {
-                if (invuln > 0) hit = false;
+                if (!it.used && airT < 0 && phase == Phase.Playing && pz > it.z + 0.8f && pz < it.z + 3.4f && Mathf.Abs(it.x - px) < 1.25f)
+                {
+                    it.used = true;
+                    Takeoff(Mathf.RoundToInt((it.x - World.Cx(it.z)) / World.LANE) + 1);
+                }
+            }
+            else if (good && near && Mathf.Abs(air - it.h) < 1.4f)
+            {
+                hit = true;
+                coinFx.transform.position = it.go.transform.position; coinFx.Emit(it.kind == Kind.Coin ? 14 : 26);
+                switch (it.kind)
+                {
+                    case Kind.Coin: coins++; combo++; comboT = 3f; score += 10 * Mult; audioSrc.PlayOneShot(coinClip, 0.7f); break;
+                    case Kind.Gem: score += 50 * Mult; Notice("寶石 +" + 50 * Mult); audioSrc.PlayOneShot(powerClip, 0.8f); break;
+                    case Kind.Heart: lives = Mathf.Min(3, lives + 1); Notice("生命 +1"); audioSrc.PlayOneShot(powerClip, 0.8f); break;
+                    case Kind.Magnet: magnetT = 7f; Notice("磁鐵:自動吸金幣 7 秒"); audioSrc.PlayOneShot(powerClip, 0.8f); break;
+                    case Kind.Shield: shield = true; Notice("護盾:可以擋一次炸彈"); audioSrc.PlayOneShot(powerClip, 0.8f); break;
+                }
+            }
+            else if (it.kind == Kind.Bomb && near && air < 0.9f && invuln <= 0)
+            {
+                hit = true;
+                boomFx.transform.position = it.go.transform.position + Vector3.up * 0.5f; boomFx.Emit(55);
+                audioSrc.PlayOneShot(boomClip, 0.9f);
+                if (shield) { shield = false; invuln = 1f; shake = 0.25f; Notice("護盾擋下炸彈"); }
                 else
                 {
-                    lives--; invuln = 1.5f; shake = 0.5f; speed *= 0.55f;
-                    boomFx.transform.position = it.go.transform.position + Vector3.up * 0.5f; boomFx.Emit(55);
-                    audioSrc.PlayOneShot(boomClip, 0.9f);
+                    lives--; invuln = 1.5f; shake = 0.5f; speed *= 0.55f; combo = 0;
                     if (lives <= 0)
                     {
                         if (score > best) { best = score; PlayerPrefs.SetInt(KEY_BEST, best); PlayerPrefs.Save(); }
@@ -557,7 +718,7 @@ public class SkiGame : MonoBehaviour
                     }
                 }
             }
-            if (hit || it.z < pz - 8f) { Destroy(it.go); items.RemoveAt(i); }
+            if (hit || it.z < pz - 8f) { Remove(it); items.RemoveAt(i); }
         }
     }
 
@@ -569,23 +730,28 @@ public class SkiGame : MonoBehaviour
         Vector3 pos = new Vector3(px, py, pz);
         float ax = World.Cx(pz + 1.5f) + laneX;
         Vector3 fwd = new Vector3(ax - px + laneVel * 0.04f, World.H(ax, pz + 1.5f) - py, 1.5f).normalized;
-        player.position = pos;
+        player.position = pos + Vector3.up * air;
         player.rotation = Quaternion.LookRotation(fwd, Vector3.up);
         float lean = Mathf.Clamp(-laneVel * 2.6f, -32f, 32f);
-        body.localRotation = Quaternion.Slerp(body.localRotation, Quaternion.Euler(0, 0, lean), 1f - Mathf.Exp(-14f * dt));
-        boardBody.localRotation = body.localRotation;
+        leanCur = Mathf.Lerp(leanCur, lean, 1f - Mathf.Exp(-14f * dt));
+        float at = airT >= 0 ? airT / AIR_DUR : 0f;                                  // 空中:抬板頭,單板轉一圈
+        float pitch = -20f * Mathf.Sin(Mathf.PI * at);
+        body.localRotation = Quaternion.Euler(pitch, 0, leanCur);
+        boardBody.localRotation = Quaternion.Euler(pitch, 360f * at * at * (3 - 2 * at), leanCur);
+        bubble.SetActive(shield);
 
         bool visible = !(invuln > 0 && Mathf.Repeat(Time.time * 10f, 1f) < 0.45f);
         foreach (var r in playerRenderers) r.enabled = visible;
 
         var em = sprayFx.emission;
-        em.rateOverTime = speed * 2.2f + Mathf.Abs(laneVel) * 14f;
+        em.rateOverTime = air > 0.2f ? 0f : speed * 2.2f + Mathf.Abs(laneVel) * 14f;
+        foreach (var tr in trails) tr.emitting = air < 0.2f;
 
         // 鏡頭:在後上方,沿著雪道看向前方
-        float cz = pz - 8.2f, cx = World.Cx(cz) + laneX * 0.5f;
-        Vector3 cpos = new Vector3(cx, World.H(World.Cx(cz), cz) + 4.1f, cz);
-        float lz = pz + 13f;
-        Vector3 look = new Vector3(World.Cx(lz) + laneX * 0.35f, World.Base(lz) + 1.1f, lz);
+        float cz = pz - 7.6f, cx = World.Cx(cz) + laneX * 0.5f;
+        Vector3 cpos = new Vector3(cx, World.H(World.Cx(cz), cz) + 3.7f + air * 0.45f, cz);
+        float lz = pz + 24f;
+        Vector3 look = new Vector3(World.Cx(lz) + laneX * 0.35f, World.Base(lz) + 2.6f, lz);
         if (shake > 0)
         {
             shake -= dt;
@@ -650,7 +816,9 @@ public class SkiGame : MonoBehaviour
         small.alignment = TextAnchor.MiddleLeft;
         mid.alignment = TextAnchor.MiddleLeft;
         Text(new Rect(24, 14, 400, 40), "分數 " + score, mid, white);
-        Text(new Rect(24, 52, 400, 30), "金幣 " + coins + "   最高 " + best, small, gold);
+        Text(new Rect(24, 52, 500, 30), "金幣 " + coins + "   最高 " + best + (stage > 0 ? "   第 " + (stage + 1) + " 關" : ""), small, gold);
+        string pw = (Mult > 1 ? "連擊 x" + Mult + "   " : "") + (magnetT > 0 ? "磁鐵 " + Mathf.CeilToInt(magnetT) + "s   " : "") + (shield ? "護盾" : "");
+        if (pw.Length > 0) Text(new Rect(24, 82, 500, 30), pw, small, white);
         // 右上:生命
         mid.alignment = TextAnchor.MiddleRight;
         string hearts = ""; for (int i = 0; i < 3; i++) hearts += i < lives ? "♥ " : "♡ ";
