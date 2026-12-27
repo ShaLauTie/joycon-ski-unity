@@ -319,7 +319,7 @@ function updateWorld(s, all) {
 
 // ============================================================ 滑雪者(本地座標:z 朝前)
 const L = c => new THREE.MeshLambertMaterial({ color: c });
-const player = new THREE.Group(), body = new THREE.Group(); body.scale.setScalar(1.2); player.add(body); scene.add(player);
+const player = new THREE.Group(), body = new THREE.Group(); body.scale.setScalar(1.6); player.add(body); scene.add(player);
 function part(geo, mat, p, sc, rx = 0, rz = 0, parent = body) {
   const m = new THREE.Mesh(geo, mat); m.position.set(...p); m.scale.set(...sc); m.rotation.set(rx * Math.PI / 180, 0, rz * Math.PI / 180);
   m.castShadow = true; parent.add(m); return m;
@@ -416,7 +416,7 @@ const trail = new THREE.Mesh(trailGeo, new THREE.MeshBasicMaterial({ vertexColor
 trail.frustumCulled = false; scene.add(trail);
 let trailS = -1e9;
 function updateTrail(px, ps) {
-  if (ps - trailS > 0.5 && air < 0.2) { trailS = ps; for (let k = 0; k < 2; k++) { const off = mode === 'board' ? 0.05 : 0.17, x = px + (k ? off : -off); trailPts[k].unshift([x, H(x, ps - 0.6) + 0.03, ps - 0.6]); if (trailPts[k].length > TRAIL) trailPts[k].pop(); } }
+  if (ps - trailS > 0.5 && air < 0.2) { trailS = ps; for (let k = 0; k < 2; k++) { const off = mode === 'board' ? 0.05 : 0.27, x = px + (k ? off : -off); trailPts[k].unshift([x, H(x, ps - 0.6) + 0.03, ps - 0.6]); if (trailPts[k].length > TRAIL) trailPts[k].pop(); } }
   const p = trailGeo.attributes.position.array, c = trailGeo.attributes.color.array; let o = 0, oc = 0; const w = mode === 'board' ? 0.09 : 0.065;
   for (let k = 0; k < 2; k++) for (let i = 0; i + 1 < trailPts[k].length; i++) {
     const a = trailPts[k][i], b = trailPts[k][i + 1], fa = 0.6 * (1 - i / TRAIL), fb = 0.6 * (1 - (i + 1) / TRAIL);

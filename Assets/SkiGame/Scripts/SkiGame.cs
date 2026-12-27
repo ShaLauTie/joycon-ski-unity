@@ -92,7 +92,7 @@ public class SkiGame : MonoBehaviour
         joy.Calibration = c;
         for (int i = 0; i < 2; i++)
         {
-            float off = board ? 0.05f : 0.17f;
+            float off = board ? 0.05f : 0.23f;
             trails[i].transform.localPosition = new Vector3((i == 0 ? -1 : 1) * off, 0.04f, -0.7f);
             trails[i].startWidth = trails[i].endWidth = board ? 0.18f : 0.13f;
             trails[i].Clear();
@@ -143,6 +143,7 @@ public class SkiGame : MonoBehaviour
         player.SetParent(transform, false);
         body = new GameObject("Body").transform;
         body.SetParent(player, false);
+        body.localScale = Vector3.one * 1.35f;
 
         var jacket = Mats.Lit(new Color(0.90f, 0.20f, 0.16f), 0.35f);
         var pants = Mats.Lit(new Color(0.12f, 0.17f, 0.32f), 0.25f);
