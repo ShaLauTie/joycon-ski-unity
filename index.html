@@ -39,7 +39,7 @@
 <div class="hud" id="center"><div id="notice"></div><div id="title"></div><div id="count"></div><div id="hint"></div></div>
 <div class="hud" id="tilt" hidden><i id="thL"></i><i id="thR"></i><b id="mark"></b></div>
 <div class="hud" id="bl">
-  <div id="modes"><button id="mSki">雙板 Ski</button><button id="mBoard">單板 Snowboard</button><button id="mStance"></button></div>
+  <div id="modes"><button id="mSki">雙板 Ski</button><button id="mBoard">單板 Snowboard</button><button id="mStance"></button><button id="mSound"></button></div>
   <button id="connect" hidden>連線 Joy-Con</button>
   <div id="status"></div>
   <label><span id="sensLabel"></span><input id="sens" type="range" min="2" max="20" step="1"></label>
@@ -474,28 +474,89 @@ function makeBomb() {
   g.add(b, c, f, s, h); return g;
 }
 
-// ============================================================ 音效
-let actx = null;
-function audio() { if (!actx) { try { actx = new AudioContext(); } catch (e) { } } if (actx && actx.state === 'suspended') actx.resume(); return actx; }
+// ============================================================ 音效與音樂(全部用程式合成)
+let actx = null, master = null, sfxBus = null, musicBus = null, carveGain = null, carveFilter = null, windGain = null, muted = localStorage.getItem('ski3d_mute') === '1';
+function audio() {
+  if (!actx) {
+    try { actx = new AudioContext(); } catch (e) { return null; }
+    master = actx.createGain(); master.gain.value = muted ? 0 : 1; master.connect(actx.destination);
+    sfxBus = actx.createGain(); sfxBus.connect(master);
+    musicBus = actx.createGain(); musicBus.gain.value = 0; musicBus.connect(master);
+    // 持續的滑行聲(雪板刮雪)與風聲:一段循環的雜訊,音量跟著速度變
+    const n = actx.sampleRate * 2, buf = actx.createBuffer(1, n, actx.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    const mk = (type, freq, q) => { const src = actx.createBufferSource(); src.buffer = buf; src.loop = true; const f = actx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q; const g = actx.createGain(); g.gain.value = 0; src.connect(f).connect(g).connect(master); src.start(); return [f, g]; };
+    [carveFilter, carveGain] = mk('bandpass', 2600, 0.7);
+    [, windGain] = mk('lowpass', 420, 0.3);
+  }
+  if (actx.state === 'suspended') actx.resume().catch(() => { });
+  return actx;
+}
 addEventListener('pointerdown', audio); addEventListener('keydown', audio);
-function sfxTone(freqs, step = 0.07, vol = 0.16) {
-  const a = actx; if (!a || a.state !== 'running') return;
-  const o = a.createOscillator(), g = a.createGain(), t = a.currentTime; o.type = 'triangle';
+audio();                                        // 瀏覽器允許自動播放時,不用點也會有聲音
+const soundOn = () => actx && actx.state === 'running';
+function setMuted(m) { muted = m; localStorage.setItem('ski3d_mute', m ? '1' : '0'); if (master) master.gain.value = m ? 0 : 1; }
+function sfxTone(freqs, step = 0.07, vol = 0.16, type = 'triangle') {
+  const a = actx; if (!soundOn()) return;
+  const o = a.createOscillator(), g = a.createGain(), t = a.currentTime; o.type = type;
   freqs.forEach((f, i) => o.frequency.setValueAtTime(f, t + i * step));
   g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + freqs.length * step + 0.25);
-  o.connect(g).connect(a.destination); o.start(t); o.stop(t + freqs.length * step + 0.3);
+  o.connect(g).connect(sfxBus); o.start(t); o.stop(t + freqs.length * step + 0.3);
 }
-function sfxCoin() {
-  const a = actx; if (!a || a.state !== 'running') return;
-  const o = a.createOscillator(), g = a.createGain(), t = a.currentTime;
-  o.frequency.setValueAtTime(988, t); o.frequency.setValueAtTime(1319, t + 0.07); g.gain.setValueAtTime(0.18, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
-  o.connect(g).connect(a.destination); o.start(t); o.stop(t + 0.32);
+// 金幣:清脆的「叮叮」,連擊越高音越高
+function sfxCoin(level = 0) {
+  const a = actx; if (!soundOn()) return;
+  const t = a.currentTime, k = Math.pow(2, Math.min(level, 8) / 12);
+  for (const [f, v] of [[988 * k, 0.2], [1976 * k, 0.07]]) {
+    const o = a.createOscillator(), g = a.createGain(); o.type = 'sine';
+    o.frequency.setValueAtTime(f, t); o.frequency.setValueAtTime(f * 1.335, t + 0.07);
+    g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+    o.connect(g).connect(sfxBus); o.start(t); o.stop(t + 0.4);
+  }
+}
+function sfxNoise(dur, freq, vol, type = 'lowpass') {
+  const a = actx; if (!soundOn()) return;
+  const n = Math.floor(a.sampleRate * dur), buf = a.createBuffer(1, n, a.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2);
+  const s = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain(); s.buffer = buf; f.type = type; f.frequency.value = freq; g.gain.value = vol;
+  s.connect(f).connect(g).connect(sfxBus); s.start();
 }
 function sfxBoom() {
-  const a = actx; if (!a || a.state !== 'running') return;
+  const a = actx; if (!soundOn()) return;
   const n = a.sampleRate * 0.7, buf = a.createBuffer(1, n, a.sampleRate), d = buf.getChannelData(0); let lp = 0;
   for (let i = 0; i < n; i++) { const t = i / a.sampleRate; lp = lerp(lp, Math.random() * 2 - 1, 0.12); d[i] = (lp * 1.6 + Math.sin(t * 70 * Math.PI * 2) * 0.6) * Math.exp(-t * 6) * 0.5; }
-  const s = a.createBufferSource(); s.buffer = buf; s.connect(a.destination); s.start();
+  const s = a.createBufferSource(); s.buffer = buf; s.connect(sfxBus); s.start();
+}
+// 背景音樂:C–G–Am–F 的輕快循環,低音 + 琶音 + 鼓
+const BPM = 116, STEP_T = 60 / BPM / 4;
+const CHORDS = [[65.41, [523.25, 659.25, 783.99]], [49.00, [493.88, 587.33, 783.99]], [55.00, [523.25, 659.25, 880.00]], [43.65, [523.25, 698.46, 880.00]]];
+const ARP = [0, 1, 2, 1, 0, 2, 1, 2];
+let musicStep = 0, musicNext = 0;
+function note(type, f, t, dur, vol) {
+  const o = actx.createOscillator(), g = actx.createGain(); o.type = type; o.frequency.setValueAtTime(f, t);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(musicBus); o.start(t); o.stop(t + dur + 0.02);
+}
+function drum(t, kick) {
+  if (kick) { const o = actx.createOscillator(), g = actx.createGain(); o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.12); g.gain.setValueAtTime(0.5, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.16); o.connect(g).connect(musicBus); o.start(t); o.stop(t + 0.18); }
+  else { const n = Math.floor(actx.sampleRate * 0.04), buf = actx.createBuffer(1, n, actx.sampleRate), d = buf.getChannelData(0); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n); const s = actx.createBufferSource(), f = actx.createBiquadFilter(), g = actx.createGain(); s.buffer = buf; f.type = 'highpass'; f.frequency.value = 7000; g.gain.value = 0.12; s.connect(f).connect(g).connect(musicBus); s.start(t); }
+}
+function updateAudio(playing, spd, slide, airborne) {
+  if (!soundOn()) return;
+  const t = actx.currentTime, k = clamp(spd / 34, 0, 1);
+  carveGain.gain.setTargetAtTime(airborne ? 0 : 0.015 + 0.05 * k + Math.min(0.09, slide * 0.012), t, 0.08);
+  carveFilter.frequency.setTargetAtTime(1800 + 1800 * k, t, 0.2);
+  windGain.gain.setTargetAtTime(0.03 + 0.14 * k + (airborne ? 0.1 : 0), t, 0.15);
+  musicBus.gain.setTargetAtTime(playing ? 0.22 : 0.09, t, 0.4);
+  if (musicNext < t) musicNext = t + 0.05;
+  while (musicNext < t + 0.2) {                 // 提前一點排好接下來的音符
+    const st = musicStep % 64, [root, tri] = CHORDS[Math.floor(st / 16)], s16 = st % 16, tt = musicNext;
+    if (s16 === 0 || s16 === 6 || s16 === 8 || s16 === 14) note('triangle', root * 2, tt, 0.3, 0.5);
+    if (s16 % 2 === 0) note('square', tri[ARP[s16 / 2]], tt, 0.16, 0.07);
+    if (s16 === 0) note('sine', tri[0] / 2, tt, STEP_T * 15, 0.12);
+    if (s16 % 8 === 0) drum(tt, true); if (s16 % 4 === 2) drum(tt, false);
+    musicStep++; musicNext += STEP_T;
+  }
 }
 
 // ============================================================ Joy-Con(WebHID)
@@ -626,6 +687,7 @@ const AIR_DUR = 1.15, AIR_H = 2.8, GATE = 320;
 let combo = 0, comboT = 0, magnetT = 0, shield = false, air = 0, airT = -1, stage = 0, distAcc = 0, nextGate = 0, jumps = 0;
 const mult = () => 1 + Math.min(4, Math.floor(combo / 5));
 function startRun() {
+  sfxTone([523, 784, 1047], 0.08, 0.18);
   clearItems(); score = 0; coins = 0; lives = 3; playT = 0; invuln = 0; coinLane = 1; coinRun = 0; rowIndex = 0; nextRowS = ps + 70;
   combo = 0; comboT = 0; magnetT = 0; shield = false; air = 0; airT = -1; stage = 0; distAcc = 0; jumps = 0;
   nextGate = (Math.floor((ps - 10) / GATE) + 1) * GATE + 10;
@@ -669,14 +731,14 @@ function burst(fx, p, n, spd, life, color) {
   }
 }
 function takeoff(ln) {
-  airT = 0; jumps++; sfxTone([392, 523, 784], 0.06);
+  airT = 0; jumps++; sfxTone([392, 523, 784], 0.06); sfxNoise(0.5, 1200, 0.25, 'bandpass');
   for (const t of [0.25, 0.42, 0.58, 0.75]) addItem('coin', ln, ps + speed * AIR_DUR * t, 4 * AIR_H * t * (1 - t));   // 空中的金幣沿著跳躍弧線
 }
 // 每個畫格:跳躍、連擊計時、里程分數、過關
 function updateRun(dt, px, py) {
   if (airT >= 0) {
     airT += dt; const t = airT / AIR_DUR;
-    if (t >= 1) { airT = -1; air = 0; score += 20 * mult(); setNotice(`漂亮落地 +${20 * mult()}`); burst(spray, [px, py + 0.2, -ps], 30, 6, 0.6, () => [1, 1, 1, 0.9]); }
+    if (t >= 1) { airT = -1; air = 0; sfxNoise(0.25, 500, 0.6); score += 20 * mult(); setNotice(`漂亮落地 +${20 * mult()}`); burst(spray, [px, py + 0.2, -ps], 30, 6, 0.6, () => [1, 1, 1, 0.9]); }
     else air = 4 * AIR_H * t * (1 - t);
   }
   if (phase !== 'playing') return;
@@ -702,7 +764,7 @@ function updateItems(dt, px) {
       if (!it.used && airT < 0 && phase === 'playing' && ps > it.s + 0.8 && ps < it.s + 3.4 && Math.abs(it.x - px) < 1.25) { it.used = true; takeoff(Math.round((it.x - Cx(it.s)) / LANE) + 1); }
     } else if (good && near && Math.abs(air - it.h) < 1.4) {
       hit = true;
-      if (ty === 'coin') { coins++; combo++; comboT = 3; score += 10 * mult(); burst(sparks, p, 16, 5, 0.55, () => [1, 0.8 + Math.random() * 0.2, 0.2 + Math.random() * 0.3]); sfxCoin(); }
+      if (ty === 'coin') { coins++; combo++; comboT = 3; score += 10 * mult(); burst(sparks, p, 8, 3, 0.4, () => [1, 0.8 + Math.random() * 0.2, 0.2 + Math.random() * 0.3]); sfxCoin(combo); }
       else if (ty === 'gem') { score += 50 * mult(); setNotice(`寶石 +${50 * mult()}`); burst(sparks, p, 24, 6, 0.6, () => [0.3, 0.9, 1]); sfxTone([1047, 1319, 1568]); }
       else if (ty === 'heart') { lives = Math.min(3, lives + 1); setNotice('生命 +1'); burst(sparks, p, 24, 6, 0.6, () => [1, 0.3, 0.4]); sfxTone([659, 880, 1175]); }
       else if (ty === 'magnet') { magnetT = 7; setNotice('磁鐵:自動吸金幣 7 秒'); burst(sparks, p, 24, 6, 0.6, () => [1, 0.4, 0.4]); sfxTone([440, 660, 880]); }
@@ -714,7 +776,7 @@ function updateItems(dt, px) {
       if (shield) { shield = false; invuln = 1; shake = 0.25; setNotice('護盾擋下炸彈'); }
       else {
         lives--; invuln = 1.5; shake = 0.5; speed *= 0.55; combo = 0;
-        if (lives <= 0) { if (score > best) { best = score; localStorage.setItem(KEY_BEST, best); } go('over'); }
+        if (lives <= 0) { if (score > best) { best = score; localStorage.setItem(KEY_BEST, best); } sfxTone([523, 415, 330, 262], 0.16, 0.2); go('over'); }
       }
     }
     if (hit || it.s < ps - 8) { scene.remove(it.obj); if (ty === 'ramp') it.obj.geometry.dispose(); items.splice(i, 1); }
@@ -794,9 +856,11 @@ function hud() {
   else if (!joy.dev) st = 'Joy-Con:尚未連線。第一次請按上面的按鈕選擇 Joy-Con,之後會自動連線';
   else if (!joy.streaming) st = 'Joy-Con:已找到,等待感測器資料…';
   else st = `Joy-Con (${joy.side}) 已連線` + (joy.battery >= 0 ? `  電量 ${clamp(joy.battery * 25, 0, 100)}%` : '') + '   按 C 重新校正';
-  $('status').textContent = st;
+  $('status').textContent = st + (soundOn() || muted ? '' : '   🔇 點一下畫面或按任意鍵開啟聲音');
+  $('mSound').textContent = muted ? '🔇 聲音關' : '🔊 聲音開';
   $('notice').textContent = noticeT > 0 ? notice : '';
   const n = clamp(Math.ceil(5 - phaseT), 1, 5); let title = '', count = '', hint = '';
+  if ((phase === 'countdown' || phase === 'calibNeutral' || phase === 'calibRight') && n !== lastBeep) { lastBeep = n; sfxTone([n === 1 ? 880 : 587], 0.1, 0.14, 'sine'); }   // 倒數嗶聲
   const board = mode === 'board', toeRight = stance === 'regular';
   if (phase === 'boot') title = '正在尋找 Joy-Con…';
   else if (phase === 'calibNeutral') { title = board ? '校正 1/2:站直不動' : '校正 1/2:保持「回正」不動'; count = n; }
@@ -810,11 +874,14 @@ function hud() {
 
 $('mSki').onclick = () => setMode('ski'); $('mBoard').onclick = () => setMode('board'); $('mStance').onclick = () => setStance(stance === 'regular' ? 'goofy' : 'regular');
 applyMode();
+let lastBeep = 0;
+$('mSound').onclick = () => setMuted(!muted);
 let last = performance.now();
 function frame(now) {
   const dt = Math.min((now - last) / 1000, 0.05); last = now;
   phaseT += dt; if (noticeT > 0) noticeT -= dt;
   joy.tick();
+  updateAudio(phase === 'playing', speed, Math.abs(laneVel), air > 0.2);
   usingJoy = joy.streaming && !!joy.calib; tilt = usingJoy ? joy.tilt * (mode === 'board' && stance === 'goofy' ? -1 : 1) : 0;
   updatePhase();
 
@@ -847,7 +914,7 @@ updateWorld(0, true);
 requestAnimationFrame(frame);
 
 // 測試用
-window.__ski = { joy, makeCalib, setMode, setStance, give: (t, ln = 1, d = 14) => addItem(t, ln, ps + d), get state() { return { phase, ps, lane, laneX, score, coins, lives, speed, tilt, combo, mult: mult(), magnetT, shield, air, jumps, stage, items: items.length, chunks: chunks.size }; }, set: o => { if (o.ps != null) ps = o.ps; if (o.playT != null) playT = o.playT; } };
+window.__ski = { joy, makeCalib, setMode, setStance, give: (t, ln = 1, d = 14) => addItem(t, ln, ps + d), get audio() { return { state: actx && actx.state, carve: carveGain && carveGain.gain.value, wind: windGain && windGain.gain.value, music: musicBus && musicBus.gain.value, musicStep, muted }; }, get state() { return { phase, ps, lane, laneX, score, coins, lives, speed, tilt, combo, mult: mult(), magnetT, shield, air, jumps, stage, items: items.length, chunks: chunks.size }; }, set: o => { if (o.ps != null) ps = o.ps; if (o.playT != null) playT = o.playT; } };
 </script>
 </body>
 </html>
