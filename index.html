@@ -17,6 +17,9 @@
   #kmh { font-size: 19px; }
   #bl { left: 24px; bottom: 16px; font-size: 17px; pointer-events: auto; max-width: 46vw; }
   #bl input { width: 300px; display: block; margin-top: 4px; }
+  #modes { margin-bottom: 8px; }
+  #modes button { font: inherit; padding: 6px 14px; margin-right: 6px; border: 0; border-radius: 8px; background: rgba(0, 30, 70, .55); color: #fff; cursor: pointer; }
+  #modes button.on { background: #fff; color: #12305a; font-weight: 700; }
   #connect { font: inherit; font-weight: 700; margin-bottom: 8px; padding: 8px 16px; border: 0; border-radius: 8px; background: #ffd23c; color: #12305a; cursor: pointer; }
   #center { left: 0; right: 0; top: 13vh; text-align: center; }
   #notice { font-size: 26px; font-weight: 700; color: #b8ffc4; min-height: 36px; }
@@ -35,6 +38,7 @@
 <div class="hud" id="center"><div id="notice"></div><div id="title"></div><div id="count"></div><div id="hint"></div></div>
 <div class="hud" id="tilt" hidden><i id="thL"></i><i id="thR"></i><b id="mark"></b></div>
 <div class="hud" id="bl">
+  <div id="modes"><button id="mSki">雙板 Ski</button><button id="mBoard">單板 Snowboard</button><button id="mStance"></button></div>
   <button id="connect" hidden>連線 Joy-Con</button>
   <div id="status"></div>
   <label><span id="sensLabel"></span><input id="sens" type="range" min="2" max="20" step="1"></label>
@@ -315,9 +319,9 @@ function updateWorld(s, all) {
 // ============================================================ 滑雪者(本地座標:z 朝前)
 const L = c => new THREE.MeshLambertMaterial({ color: c });
 const player = new THREE.Group(), body = new THREE.Group(); body.scale.setScalar(1.2); player.add(body); scene.add(player);
-function part(geo, mat, p, sc, rx = 0, rz = 0) {
+function part(geo, mat, p, sc, rx = 0, rz = 0, parent = body) {
   const m = new THREE.Mesh(geo, mat); m.position.set(...p); m.scale.set(...sc); m.rotation.set(rx * Math.PI / 180, 0, rz * Math.PI / 180);
-  m.castShadow = true; body.add(m); return m;
+  m.castShadow = true; parent.add(m); return m;
 }
 {
   const box = new THREE.BoxGeometry(1, 1, 1), sph = new THREE.SphereGeometry(0.5, 20, 14), cap = new THREE.CapsuleGeometry(0.5, 1, 6, 14), cyl = new THREE.CylinderGeometry(0.5, 0.5, 2, 10);
@@ -337,6 +341,25 @@ function part(geo, mat, p, sc, rx = 0, rz = 0) {
   part(box, dark, [0, 1.15, -0.13], [0.30, 0.36, 0.16], 24);
   part(sph, helmet, [0, 1.56, 0.24], [0.29, 0.29, 0.29]);
   part(box, dark, [0, 1.56, 0.36], [0.24, 0.08, 0.08]);
+}
+// 單板滑雪者:橫站在板上。rider 本身面向 +z、左腳在 +x;轉 90 度後前腳朝前進方向
+const boardBody = new THREE.Group(), rider = new THREE.Group(); boardBody.scale.setScalar(1.2); boardBody.add(rider); player.add(boardBody);
+{
+  const box = new THREE.BoxGeometry(1, 1, 1), sph = new THREE.SphereGeometry(0.5, 20, 14), cap = new THREE.CapsuleGeometry(0.5, 1, 6, 14), tip = new THREE.CylinderGeometry(0.5, 0.5, 1, 20);
+  const jacket = L(0x16a36a), pants = L(0x2b2f3a), dark = L(0x18181c), helmet = L(0xf26a1b), deck = L(0xd61f69), glove = L(0xf2f2f6);
+  const P = (g, m, p, sc, rx = 0, rz = 0) => part(g, m, p, sc, rx, rz, rider);
+  P(box, deck, [0, 0.03, 0], [1.25, 0.035, 0.29]);
+  for (const s of [-1, 1]) {
+    P(tip, deck, [s * 0.625, 0.03, 0], [0.29, 0.035, 0.29]);                       // 圓弧板頭板尾
+    P(box, dark, [s * 0.27, 0.14, 0.01], [0.17, 0.19, 0.31]);                      // 雪鞋與固定器
+    P(cap, pants, [s * 0.27, 0.40, 0.04], [0.18, 0.20, 0.18], 20);
+    P(cap, pants, [s * 0.22, 0.72, 0.02], [0.20, 0.20, 0.20], -22, s * 10);
+    P(cap, jacket, [s * 0.40, 1.16, 0.06], [0.13, 0.24, 0.13], 10, s * 62);        // 張開的手臂
+    P(sph, glove, [s * 0.62, 1.04, 0.10], [0.14, 0.14, 0.14]);
+  }
+  P(cap, jacket, [0, 1.12, 0.06], [0.44, 0.33, 0.32], 14);
+  P(sph, helmet, [0.03, 1.60, 0.14], [0.29, 0.29, 0.29]);
+  P(box, dark, [0.13, 1.60, 0.20], [0.10, 0.08, 0.22]).rotation.y = 0.5;           // 護目鏡朝前腳方向
 }
 
 // ============================================================ 粒子
@@ -389,8 +412,8 @@ const trail = new THREE.Mesh(trailGeo, new THREE.MeshBasicMaterial({ vertexColor
 trail.frustumCulled = false; scene.add(trail);
 let trailS = -1e9;
 function updateTrail(px, ps) {
-  if (ps - trailS > 0.5) { trailS = ps; for (let k = 0; k < 2; k++) { const x = px + (k ? 0.17 : -0.17); trailPts[k].unshift([x, H(x, ps - 0.6) + 0.03, ps - 0.6]); if (trailPts[k].length > TRAIL) trailPts[k].pop(); } }
-  const p = trailGeo.attributes.position.array, c = trailGeo.attributes.color.array; let o = 0, oc = 0; const w = 0.065;
+  if (ps - trailS > 0.5) { trailS = ps; for (let k = 0; k < 2; k++) { const off = mode === 'board' ? 0.05 : 0.17, x = px + (k ? off : -off); trailPts[k].unshift([x, H(x, ps - 0.6) + 0.03, ps - 0.6]); if (trailPts[k].length > TRAIL) trailPts[k].pop(); } }
+  const p = trailGeo.attributes.position.array, c = trailGeo.attributes.color.array; let o = 0, oc = 0; const w = mode === 'board' ? 0.09 : 0.065;
   for (let k = 0; k < 2; k++) for (let i = 0; i + 1 < trailPts[k].length; i++) {
     const a = trailPts[k][i], b = trailPts[k][i + 1], fa = 0.6 * (1 - i / TRAIL), fb = 0.6 * (1 - (i + 1) / TRAIL);
     for (const [q, dx, f] of [[a, -w, fa], [a, w, fa], [b, w, fb], [a, -w, fa], [b, w, fb], [b, -w, fb]]) { p[o++] = q[0] + dx; p[o++] = q[1]; p[o++] = -q[2]; c[oc++] = 0.50; c[oc++] = 0.62; c[oc++] = 0.82; c[oc++] = f; }
@@ -434,6 +457,9 @@ function sfxBoom() {
 
 // ============================================================ Joy-Con(WebHID)
 const v3 = { add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], mul: (a, k) => [a[0] * k, a[1] * k, a[2] * k], dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], len: a => Math.hypot(a[0], a[1], a[2]), norm: a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; } };
+const KEY_MODE = 'ski3d_mode', KEY_STANCE = 'ski3d_stance';
+let mode = localStorage.getItem(KEY_MODE) === 'board' ? 'board' : 'ski', stance = localStorage.getItem(KEY_STANCE) === 'goofy' ? 'goofy' : 'regular';
+const calibKey = () => mode === 'board' ? 'ski3d_calib_board' : 'ski3d_calib';
 const KEY_CALIB = 'ski3d_calib', KEY_SENS = 'ski3d_sens', KEY_BEST = 'ski3d_best', PREDICT = 0.08;
 const joy = {
   dev: null, streaming: false, lastReport: 0, lastConfig: 0, battery: -1, side: 'R', packet: 0,
@@ -531,7 +557,22 @@ addEventListener('keydown', e => {
   keys[e.code] = true;
   if (e.code === 'KeyR' && (phase === 'playing' || phase === 'over')) startRun();
   if (e.code === 'KeyC' && joy.streaming) { clearItems(); go('calibNeutral'); }
+  if (e.code === 'KeyM') setMode(mode === 'ski' ? 'board' : 'ski');
+  if (e.code === 'KeyG' && mode === 'board') setStance(stance === 'regular' ? 'goofy' : 'regular');
 });
+// 雙板 / 單板。單板的校正另外存,因為傾斜的方向不同(前後 vs 左右)
+function applyMode() {
+  body.visible = mode === 'ski'; boardBody.visible = mode === 'board';
+  const goofy = stance === 'goofy';
+  rider.rotation.y = goofy ? Math.PI / 2 : -Math.PI / 2; rider.scale.x = goofy ? -1 : 1;
+  let c = null; try { c = JSON.parse(localStorage.getItem(calibKey())); } catch (e) { }
+  joy.setCalib(c && c.axis && c.g0 ? c : null);
+  $('mSki').className = mode === 'ski' ? 'on' : ''; $('mBoard').className = mode === 'board' ? 'on' : '';
+  $('mStance').hidden = mode !== 'board'; $('mStance').textContent = goofy ? 'Goofy(右腳在前)' : 'Regular(左腳在前)';
+  for (const k of trailPts) k.length = 0;
+}
+function setMode(m) { if (m === mode) return; mode = m; localStorage.setItem(KEY_MODE, m); applyMode(); clearItems(); go('boot'); phaseT = 3; }
+function setStance(v) { stance = v; localStorage.setItem(KEY_STANCE, v); applyMode(); }
 addEventListener('keyup', e => { keys[e.code] = false; });
 const sensEl = document.getElementById('sens'); sensEl.value = sens;
 sensEl.oninput = () => { sens = +sensEl.value; localStorage.setItem(KEY_SENS, sens); };
@@ -606,7 +647,7 @@ function updatePhase() {
       if (phaseT > 3.5 && !averaging) { joy.beginAverage(); averaging = true; }
       if (phaseT >= 5) {
         const a = joy.endAverage(), r = makeCalib(calG0, a.acc, calBias, joy.integ);
-        if (r.ok) { joy.setCalib(r.calib); localStorage.setItem(KEY_CALIB, JSON.stringify(r.calib)); setNotice(`校正完成 ✅(量到 ${Math.round(r.deg)}°),之後不用再校正`); go('countdown'); }
+        if (r.ok) { joy.setCalib(r.calib); localStorage.setItem(calibKey(), JSON.stringify(r.calib)); setNotice(`校正完成 ✅(量到 ${Math.round(r.deg)}°),之後不用再校正`); go('countdown'); }
         else { setNotice(`只量到 ${Math.round(r.deg)}°,請傾斜多一點再試一次`); joy.beginIntegral(calBias); go('calibRight'); }
       }
       break;
@@ -623,7 +664,7 @@ function place(dt) {
   player.position.set(px, py, -ps);
   _tgt.set(px + (ax - px) + laneVel * 0.04, H(ax, ps + 1.5), -(ps + 1.5)); player.lookAt(_tgt);
   lean = lerp(lean, clamp(laneVel * 2.6, -32, 32), 1 - Math.exp(-14 * dt));
-  body.rotation.z = lean * Math.PI / 180;
+  body.rotation.z = boardBody.rotation.z = lean * Math.PI / 180;
   player.visible = !(invuln > 0 && (performance.now() / 100) % 1 < 0.45);
 
   // 雪板揚起的雪霧
@@ -656,22 +697,25 @@ function hud() {
   $('status').textContent = st;
   $('notice').textContent = noticeT > 0 ? notice : '';
   const n = clamp(Math.ceil(5 - phaseT), 1, 5); let title = '', count = '', hint = '';
+  const board = mode === 'board', toeRight = stance === 'regular';
   if (phase === 'boot') title = '正在尋找 Joy-Con…';
-  else if (phase === 'calibNeutral') { title = '校正 1/2:保持「回正」不動'; count = n; }
-  else if (phase === 'calibRight') { title = '校正 2/2:往「右」傾斜後停住'; count = n; hint = '不用傾到最大,平常玩的角度就好'; }
-  else if (phase === 'countdown') { title = usingJoy ? '傾斜 Joy-Con 換道' : '沒有 Joy-Con:用鍵盤 ← → 換道'; count = n; }
+  else if (phase === 'calibNeutral') { title = board ? '校正 1/2:站直不動' : '校正 1/2:保持「回正」不動'; count = n; }
+  else if (phase === 'calibRight') { title = board ? '校正 2/2:往「腳尖」方向前傾(toe side)後停住' : '校正 2/2:往「右」傾斜後停住'; count = n; hint = '不用傾到最大,平常玩的角度就好'; }
+  else if (phase === 'countdown') { title = !usingJoy ? '沒有 Joy-Con:用鍵盤 ← → 換道' : !board ? '傾斜 Joy-Con 換道' : toeRight ? '前傾 Toe side → 右道   後傾 Heel side → 左道' : '前傾 Toe side → 左道   後傾 Heel side → 右道'; count = n; }
   else if (phase === 'over') { title = '遊戲結束'; count = score + ' 分'; hint = `最高 ${best}   ${n} 秒後重新開始`; }
   $('title').textContent = title; $('count').textContent = count; $('hint').textContent = hint;
   $('tilt').hidden = !usingJoy;
   if (usingJoy) { const range = Math.max(sens * 3, 15), th = sens / range * 50; $('thL').style.left = (50 - th) + '%'; $('thR').style.left = (50 + th) + '%'; $('mark').style.left = (50 + clamp(tilt / range, -1, 1) * 50) + '%'; }
 }
 
+$('mSki').onclick = () => setMode('ski'); $('mBoard').onclick = () => setMode('board'); $('mStance').onclick = () => setStance(stance === 'regular' ? 'goofy' : 'regular');
+applyMode();
 let last = performance.now();
 function frame(now) {
   const dt = Math.min((now - last) / 1000, 0.05); last = now;
   phaseT += dt; if (noticeT > 0) noticeT -= dt;
   joy.tick();
-  usingJoy = joy.streaming && !!joy.calib; tilt = usingJoy ? joy.tilt : 0;
+  usingJoy = joy.streaming && !!joy.calib; tilt = usingJoy ? joy.tilt * (mode === 'board' && stance === 'goofy' ? -1 : 1) : 0;
   updatePhase();
 
   const kl = keys.ArrowLeft || keys.KeyA, kr = keys.ArrowRight || keys.KeyD;
@@ -702,7 +746,7 @@ updateWorld(0, true);
 requestAnimationFrame(frame);
 
 // 測試用
-window.__ski = { joy, makeCalib, get state() { return { phase, ps, lane, laneX, score, coins, lives, speed, tilt, items: items.length, chunks: chunks.size }; }, set: o => { if (o.ps != null) ps = o.ps; if (o.playT != null) playT = o.playT; } };
+window.__ski = { joy, makeCalib, setMode, setStance, get state() { return { phase, ps, lane, laneX, score, coins, lives, speed, tilt, items: items.length, chunks: chunks.size }; }, set: o => { if (o.ps != null) ps = o.ps; if (o.playT != null) playT = o.playT; } };
 </script>
 </body>
 </html>
