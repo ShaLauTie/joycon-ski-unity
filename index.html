@@ -92,7 +92,7 @@ function H(x, s) {
   h += (perlin(px * 0.15, ps * 0.15) - 0.5) * 1.8 * bank;
   h += (perlin(px * 0.5, ps * 0.5) - 0.5) * 0.35 * smooth(TRACK, TRACK + 3, au);
   const rd = Math.abs(s - roadNear(s));
-  if (rd < 11) h = lerp(Base(s), h, smooth(5.5, 11, rd));
+  if (rd < 18) h = lerp(Base(s), h, smooth(10.5, 18, rd));
   return h;
 }
 function normalAt(x, s, out) {
@@ -190,6 +190,29 @@ const trackMat = new THREE.MeshLambertMaterial({ map: trackTexture(), side: THRE
 const propMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
 const C = { pine: [0.10, 0.33, 0.19], pine2: [0.07, 0.24, 0.17], snow: [0.95, 0.97, 1], wood: [0.33, 0.21, 0.13], rock: [0.40, 0.42, 0.46], red: [0.86, 0.13, 0.11], blue: [0.11, 0.34, 0.86], dark: [0.10, 0.10, 0.12] };
 
+// ============================================================ 外部模型(models.bin:Quaternius 的雪地樹木岩石、Kenney 的賽車與賽道設施,皆為 CC0)
+const PAL = [];
+async function loadModels() {
+  try {
+    const res = await fetch('models.bin'); if (!res.ok) return null;
+    const buf = await res.arrayBuffer(), dv = new DataView(buf), out = {}, lin = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    if (dv.getUint32(0, true) !== 0x314d4b53) return null;                       // 'SKM1'
+    let o = 5; for (let i = 0; i < dv.getUint8(4); i++, o += 3) PAL.push([lin(dv.getUint8(o)), lin(dv.getUint8(o + 1)), lin(dv.getUint8(o + 2))]);
+    const count = dv.getUint16(o, true); o += 2;
+    for (let i = 0; i < count; i++) {
+      const nl = dv.getUint8(o++); let name = ''; for (let k = 0; k < nl; k++) name += String.fromCharCode(dv.getUint8(o++));
+      const h = dv.getFloat32(o, true), r = dv.getFloat32(o + 4, true), n = dv.getUint32(o + 8, true); o += 12;
+      const idx = new Uint8Array(buf.slice(o, o + n)); o += n;
+      const pos = new Float32Array(buf.slice(o, o + n * 36)); o += n * 36;
+      out[name] = { h, r, idx, pos };
+    }
+    return out;
+  } catch (e) { return null; }
+}
+const MODELS = await loadModels();                 // 讀不到時退回程式畫的簡單模型
+const TREES = ['PineTree_Snow_1', 'PineTree_Snow_2', 'PineTree_Snow_3', 'PineTree_Snow_4', 'PineTree_Snow_5', 'PineTree_Snow_2', 'PineTree_Snow_3', 'PineTree_Snow_4', 'CommonTree_Snow_1', 'CommonTree_Snow_3', 'BirchTree_Dead_Snow_1', 'BirchTree_Dead_Snow_3'];
+const SMALL = ['Bush_Snow_1', 'Bush_Snow_2', 'TreeStump_Snow', 'WoodLog_Snow', 'Rock_Snow_3', 'Rock_Snow_5'];
+
 // ============================================================ 模型產生(x, y, s 座標)
 class Builder {
   constructor() { this.p = []; this.c = []; }
@@ -218,6 +241,16 @@ class Builder {
       const i2 = (i + 1) % LON, a = pts[i][j], b = pts[i2][j], d = pts[i][j + 1], e = pts[i2][j + 1];
       if (j > 0) this.tri(a, b, e, col); if (j < LAT - 1) this.tri(a, e, d, col);
     }
+  }
+  // 放一個外部模型:sc = 放大倍率,yaw = 繞垂直軸的角度
+  model(name, x, y, s, sc, yaw = 0) {
+    const m = MODELS && MODELS[name]; if (!m) return false;
+    const cs = Math.cos(yaw) * sc, sn = Math.sin(yaw) * sc, P = m.pos, n = m.idx.length * 3, p = this.p, c = this.c;
+    for (let i = 0; i < n; i++) {
+      const mx = P[i * 3], mz = P[i * 3 + 2], k = PAL[m.idx[(i / 3) | 0]];
+      p.push(x + mx * cs + mz * sn, y + P[i * 3 + 1] * sc, -s - mx * sn + mz * cs); c.push(k[0], k[1], k[2]);
+    }
+    return true;
   }
   mesh() {
     const g = new THREE.BufferGeometry();
@@ -268,7 +301,8 @@ function roadTexture() {
 const roadMat = new THREE.MeshLambertMaterial({ map: roadTexture(), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12 });
 const CAR_COLORS = [0xe01b1b, 0x1b6fe0, 0xf5c518, 0x18b05a, 0xf26a1b, 0xffffff];
 const carGeo = { box: new THREE.BoxGeometry(1, 1, 1), wheel: new THREE.CylinderGeometry(0.34, 0.34, 0.3, 14).rotateX(Math.PI / 2) }, carDark = new THREE.MeshLambertMaterial({ color: 0x15151a });
-function makeCar(color) {                       // 車頭朝 +x
+function makeCar(color, kind) {                 // 車頭朝 +x
+  if (MODELS) { const b = new Builder(); if (b.model(['raceCarRed', 'raceCarGreen', 'raceCarOrange', 'raceCarWhite'][kind], 0, 0, 0, 3.3)) return b.mesh(); }
   const g = new THREE.Group(), m = new THREE.MeshPhongMaterial({ color, shininess: 80, specular: 0xffffff });
   const b = (mat, sx, sy, sz, x, y, z) => { const o = new THREE.Mesh(carGeo.box, mat); o.scale.set(sx, sy, sz); o.position.set(x, y, z); o.castShadow = true; g.add(o); };
   b(m, 2.7, 0.34, 1.0, 0, 0.42, 0); b(m, 1.4, 0.2, 0.42, 1.9, 0.36, 0); b(m, 0.12, 0.08, 1.5, 2.5, 0.3, 0);       // 車身、車鼻、前翼
@@ -288,12 +322,22 @@ function buildRoad(c, R, grp, mb) {
   const m = new THREE.Mesh(g, roadMat); m.receiveShadow = true; grp.add(m);
   const rd = { c, R, cx, cars: [] }, r = rng(R + 5);
   for (let k = 0; k < 5; k++) {
-    const dir = k % 2 ? -1 : 1, car = makeCar(CAR_COLORS[Math.floor(r() * CAR_COLORS.length)]);
+    const dir = k % 2 ? -1 : 1, car = makeCar(CAR_COLORS[Math.floor(r() * CAR_COLORS.length)], Math.floor(r() * 4));
     if (dir < 0) car.rotation.y = Math.PI;
     grp.add(car); rd.cars.push({ car, dir, v: 26 + r() * 14, off: r() * 150, sLane: R + dir * 2.1 });
   }
   roads.push(rd);
   for (const sd of [-1, 1]) mb.box([cx + sd * 76, Base(R) + 3, R], [9, 8, 14], 0, C.dark);                       // 兩端的隧道口
+  if (MODELS) {                                                                // 賽道設施:看台、帳篷、旗塔、燈柱、護欄
+    const yb = ds => Base(R + ds);
+    for (const sd of [-1, 1]) {
+      mb.model('grandStandCovered', cx + sd * 15, yb(10) - 0.2, R + 10, 8, 0);        // 看台在下坡側,正面朝著滑下來的人
+      mb.model('grandStand', cx + sd * 24.5, yb(10) - 0.2, R + 10, 8, 0);
+      mb.model('tent', cx + sd * 13, yb(-9.5) - 0.1, R - 9.5, 5, 0); mb.model('tentClosed', cx + sd * 19.5, yb(-9.5) - 0.1, R - 9.5, 5, 0);
+      for (const ds of [-6, 6]) { mb.model(ds < 0 ? 'bannerTowerRed' : 'bannerTowerGreen', cx + sd * 7.6, yb(ds), R + ds, 5, 0); for (const dx of [31, 46]) mb.model('lightPostLarge', cx + sd * dx, yb(ds), R + ds, 9, ds < 0 ? Math.PI : 0); }
+      for (const ds of [-5.3, 5.3]) for (let i = 0; i < 22; i++) mb.model(i % 2 ? 'barrierWhite' : 'barrierRed', cx + sd * (9.2 + i * 1.5), yb(ds), R + ds, 6, 0);
+    }
+  }
   // 跳台前的黑白格旗拱門
   const as = R - 17, acx = Cx(as), ay = Base(as);
   for (const sd of [-1, 1]) mb.box([acx + sd * 7.6, ay + 3.2, as], [0.35, 6.4, 0.35], 0, C.dark);
@@ -352,15 +396,22 @@ function buildChunk(c) {
   for (let k = 0; k < 56; k++) {
     const s = s0 + r() * CHUNK, q = r(), au = 8.5 + q * q * 62 + r() * 3, x = Cx(s) + (r() < 0.5 ? -au : au), h = 3.2 + r() * 4.6;
     if (cabS > 0 && Math.abs(s - cabS) < 7 && Math.abs(x - cabX) < 7) continue;
-    if (nearRoad(s, 14)) continue;                                           // 賽車道上不種樹
+    if (nearRoad(s, 18)) continue;                                           // 賽車道上不種樹
     if (perlin(x * 0.06 + 300, s * 0.06) < 0.42 && au > 14) continue;        // 讓樹成群,留出空地
-    pine(mb, x, H(x, s), s, h, r);
+    const tn = TREES[Math.floor(r() * TREES.length)], tm = MODELS && MODELS[tn];
+    if (tm) mb.model(tn, x, H(x, s) - 0.2, s, h * (tn[0] === 'P' ? 1.15 : 0.85) / tm.h, r() * 6.28); else pine(mb, x, H(x, s), s, h, r);
   }
   for (let k = 0; k < 5; k++) {
     const s = s0 + r() * CHUNK, au = 9 + r() * 45, x = Cx(s) + (r() < 0.5 ? -au : au), z = 0.7 + r() * 1.6, y = H(x, s);
-    if (nearRoad(s, 14)) continue;
+    if (nearRoad(s, 18)) continue;
+    if (mb.model('Rock_Snow_' + (1 + Math.floor(r() * 7)), x, y - z * 0.15, s, z * 1.5, r() * 6.28)) continue;
     mb.blob([x, y + z * 0.25, s], [z * 1.2, z * 0.8, z], r, 0.45, C.rock);
     mb.blob([x, y + z * 0.78, s], [z * 0.95, z * 0.36, z * 0.8], r, 0.25, C.snow);
+  }
+  if (MODELS) for (let k = 0; k < 7; k++) {                                  // 雪道邊的灌木、樹樁、倒木、小石頭
+    const s = s0 + r() * CHUNK, au = 7.6 + r() * 16, x = Cx(s) + (r() < 0.5 ? -au : au), nm = SMALL[Math.floor(r() * SMALL.length)];
+    if (nearRoad(s, 18)) continue;
+    mb.model(nm, x, H(x, s) - 0.08, s, 1.1 + r() * 0.9, r() * 6.28);
   }
   for (let s = s0; s < s0 + CHUNK - 0.1; s += 20) {
     if (nearRoad(s, 8)) continue;
