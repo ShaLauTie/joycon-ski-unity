@@ -13,6 +13,7 @@
   #tr { right: 24px; top: 14px; text-align: right; }
   #score { font-size: 32px; font-weight: 700; }
   #sub { font-size: 19px; color: #ffdc55; }
+  #power { font-size: 22px; font-weight: 700; margin-top: 4px; min-height: 30px; }
   #hearts { font-size: 32px; color: #ff5a68; letter-spacing: 4px; }
   #kmh { font-size: 19px; }
   #bl { left: 24px; bottom: 16px; font-size: 17px; pointer-events: auto; max-width: 46vw; }
@@ -33,7 +34,7 @@
 </head>
 <body>
 <canvas id="c"></canvas>
-<div class="hud" id="tl"><div id="score">分數 0</div><div id="sub"></div></div>
+<div class="hud" id="tl"><div id="score">分數 0</div><div id="sub"></div><div id="power"></div></div>
 <div class="hud" id="tr"><div id="hearts"></div><div id="kmh"></div></div>
 <div class="hud" id="center"><div id="notice"></div><div id="title"></div><div id="count"></div><div id="hint"></div></div>
 <div class="hud" id="tilt" hidden><i id="thL"></i><i id="thR"></i><b id="mark"></b></div>
@@ -343,7 +344,7 @@ function part(geo, mat, p, sc, rx = 0, rz = 0, parent = body) {
   part(box, dark, [0, 1.56, 0.36], [0.24, 0.08, 0.08]);
 }
 // 單板滑雪者:橫站在板上。rider 本身面向 +z、左腳在 +x;轉 90 度後前腳朝前進方向
-const boardBody = new THREE.Group(), rider = new THREE.Group(); boardBody.scale.setScalar(1.2); boardBody.add(rider); player.add(boardBody);
+const boardBody = new THREE.Group(), rider = new THREE.Group(); boardBody.scale.setScalar(1.6); boardBody.add(rider); player.add(boardBody);
 {
   const box = new THREE.BoxGeometry(1, 1, 1), sph = new THREE.SphereGeometry(0.5, 20, 14), cap = new THREE.CapsuleGeometry(0.5, 1, 6, 14), tip = new THREE.CylinderGeometry(0.5, 0.5, 1, 20);
   const jacket = L(0x16a36a), pants = L(0x2b2f3a), dark = L(0x18181c), helmet = L(0xf26a1b), deck = L(0xd61f69), glove = L(0xf2f2f6);
@@ -361,6 +362,9 @@ const boardBody = new THREE.Group(), rider = new THREE.Group(); boardBody.scale.
   P(sph, helmet, [0.03, 1.60, 0.14], [0.29, 0.29, 0.29]);
   P(box, dark, [0.13, 1.60, 0.20], [0.10, 0.08, 0.22]).rotation.y = 0.5;           // 護目鏡朝前腳方向
 }
+
+const bubble = new THREE.Mesh(new THREE.SphereGeometry(1.25, 24, 16), new THREE.MeshPhongMaterial({ color: 0x5fb8ff, emissive: 0x123a7a, transparent: true, opacity: 0.28, shininess: 120, specular: 0xffffff, depthWrite: false }));
+bubble.position.y = 1.1; bubble.visible = false; player.add(bubble);
 
 // ============================================================ 粒子
 const dotTex = (() => { const cv = document.createElement('canvas'); cv.width = cv.height = 64; const x = cv.getContext('2d'), g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.4, 'rgba(255,255,255,.8)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(cv); })();
@@ -412,7 +416,7 @@ const trail = new THREE.Mesh(trailGeo, new THREE.MeshBasicMaterial({ vertexColor
 trail.frustumCulled = false; scene.add(trail);
 let trailS = -1e9;
 function updateTrail(px, ps) {
-  if (ps - trailS > 0.5) { trailS = ps; for (let k = 0; k < 2; k++) { const off = mode === 'board' ? 0.05 : 0.17, x = px + (k ? off : -off); trailPts[k].unshift([x, H(x, ps - 0.6) + 0.03, ps - 0.6]); if (trailPts[k].length > TRAIL) trailPts[k].pop(); } }
+  if (ps - trailS > 0.5 && air < 0.2) { trailS = ps; for (let k = 0; k < 2; k++) { const off = mode === 'board' ? 0.05 : 0.17, x = px + (k ? off : -off); trailPts[k].unshift([x, H(x, ps - 0.6) + 0.03, ps - 0.6]); if (trailPts[k].length > TRAIL) trailPts[k].pop(); } }
   const p = trailGeo.attributes.position.array, c = trailGeo.attributes.color.array; let o = 0, oc = 0; const w = mode === 'board' ? 0.09 : 0.065;
   for (let k = 0; k < 2; k++) for (let i = 0; i + 1 < trailPts[k].length; i++) {
     const a = trailPts[k][i], b = trailPts[k][i + 1], fa = 0.6 * (1 - i / TRAIL), fb = 0.6 * (1 - (i + 1) / TRAIL);
@@ -429,6 +433,38 @@ const capGeo = new THREE.CylinderGeometry(0.13, 0.13, 0.14, 12), capMat = L(0x70
 const sparkGeo = new THREE.SphereGeometry(0.08, 10, 8), sparkMat = new THREE.MeshBasicMaterial({ color: 0xffb020, fog: false });
 const haloMat = new THREE.SpriteMaterial({ map: dotTex, color: 0xff5a20, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
 function makeCoin() { const g = new THREE.Group(), a = new THREE.Mesh(coinGeo, goldA), b = new THREE.Mesh(coinIn, goldB); a.castShadow = true; g.add(a, b); return g; }
+const haloOf = (color, size) => { const h = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTex, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.8 })); h.scale.setScalar(size); return h; };
+const shiny = (color, emissive) => new THREE.MeshPhongMaterial({ color, emissive, shininess: 100, specular: 0xffffff });
+const gemGeo = new THREE.OctahedronGeometry(0.42), gemMat = shiny(0x35e0ff, 0x0a5a7a);
+const heartMat = shiny(0xff3355, 0x6a0818), magRed = shiny(0xe62222, 0x5a0808), magTip = L(0xf4f4f8);
+const bubbleMat = new THREE.MeshPhongMaterial({ color: 0x5fb8ff, emissive: 0x123a7a, transparent: true, opacity: 0.45, shininess: 120, specular: 0xffffff, depthWrite: false });
+function makeGem() { const g = new THREE.Group(), m = new THREE.Mesh(gemGeo, gemMat); m.scale.y = 1.3; m.castShadow = true; g.add(m, haloOf(0x35e0ff, 1.8)); return g; }
+function makeHeart() {
+  const g = new THREE.Group(), sp = new THREE.SphereGeometry(0.24, 16, 12), cone = new THREE.ConeGeometry(0.40, 0.55, 20);
+  for (const sd of [-1, 1]) { const m = new THREE.Mesh(sp, heartMat); m.position.set(sd * 0.17, 0.14, 0); g.add(m); }
+  const c = new THREE.Mesh(cone, heartMat); c.rotation.x = Math.PI; c.position.y = -0.2; c.scale.z = 0.6; g.add(c, haloOf(0xff3355, 1.8)); return g;
+}
+function makeMagnet() {
+  const g = new THREE.Group(), u = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.11, 10, 20, Math.PI), magRed); u.rotation.z = Math.PI; g.add(u);
+  for (const sd of [-1, 1]) { const t = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.22, 10), magTip); t.position.set(sd * 0.3, 0.11, 0); g.add(t); }
+  g.add(haloOf(0xff5a5a, 1.8)); return g;
+}
+function makeShieldItem() { const g = new THREE.Group(); g.add(new THREE.Mesh(new THREE.SphereGeometry(0.42, 18, 14), bubbleMat), new THREE.Mesh(new THREE.IcosahedronGeometry(0.2), L(0xffffff)), haloOf(0x5fb8ff, 1.8)); return g; }
+// 跳台:一個楔形,貼著地形建立
+function makeRamp(x, s) {
+  const w = 1.25, len = 3.2, hgt = 1.05, P = (lx, ls, ly) => [x + lx, H(x + lx, s + ls) + ly, -(s + ls)];
+  const pos = [], col = [], tri = (a, b, c, k) => { for (const v of [a, b, c]) { pos.push(...v); col.push(...k); } }, quad = (a, b, c, d, k) => { tri(a, b, c, k); tri(a, c, d, k); };
+  const N = 6;
+  for (let i = 0; i < N; i++) {                              // 斜面分段上色成箭頭條紋
+    const t0 = i / N, t1 = (i + 1) / N, k = i % 2 ? [1, 1, 1] : [1, 0.5, 0.08];
+    quad(P(-w, len * t0, hgt * t0 * t0 + 0.03), P(w, len * t0, hgt * t0 * t0 + 0.03), P(w, len * t1, hgt * t1 * t1 + 0.03), P(-w, len * t1, hgt * t1 * t1 + 0.03), k);
+  }
+  const side = [0.16, 0.22, 0.36];
+  for (const sd of [-w, w]) for (let i = 0; i < N; i++) { const t0 = i / N, t1 = (i + 1) / N; quad(P(sd, len * t0, -0.3), P(sd, len * t0, hgt * t0 * t0 + 0.03), P(sd, len * t1, hgt * t1 * t1 + 0.03), P(sd, len * t1, -0.3), side); }
+  quad(P(-w, len, -0.3), P(w, len, -0.3), P(w, len, hgt + 0.03), P(-w, len, hgt + 0.03), side);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, propMat); m.castShadow = true; m.receiveShadow = true; return m;
+}
 function makeBomb() {
   const g = new THREE.Group(), b = new THREE.Mesh(bombGeo, bombMat); b.position.y = 0.48; b.castShadow = true;
   const c = new THREE.Mesh(capGeo, capMat); c.position.y = 0.98;
@@ -442,6 +478,13 @@ function makeBomb() {
 let actx = null;
 function audio() { if (!actx) { try { actx = new AudioContext(); } catch (e) { } } if (actx && actx.state === 'suspended') actx.resume(); return actx; }
 addEventListener('pointerdown', audio); addEventListener('keydown', audio);
+function sfxTone(freqs, step = 0.07, vol = 0.16) {
+  const a = actx; if (!a || a.state !== 'running') return;
+  const o = a.createOscillator(), g = a.createGain(), t = a.currentTime; o.type = 'triangle';
+  freqs.forEach((f, i) => o.frequency.setValueAtTime(f, t + i * step));
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + freqs.length * step + 0.25);
+  o.connect(g).connect(a.destination); o.start(t); o.stop(t + freqs.length * step + 0.3);
+}
 function sfxCoin() {
   const a = actx; if (!a || a.state !== 'running') return;
   const o = a.createOscillator(), g = a.createGain(), t = a.currentTime;
@@ -578,23 +621,44 @@ const sensEl = document.getElementById('sens'); sensEl.value = sens;
 sensEl.oninput = () => { sens = +sensEl.value; localStorage.setItem(KEY_SENS, sens); };
 
 function clearItems() { for (const it of items) scene.remove(it.obj); items.length = 0; }
+// ---- 連擊、道具、跳台、關卡 ----
+const AIR_DUR = 1.15, AIR_H = 2.8, GATE = 320;
+let combo = 0, comboT = 0, magnetT = 0, shield = false, air = 0, airT = -1, stage = 0, distAcc = 0, nextGate = 0, jumps = 0;
+const mult = () => 1 + Math.min(4, Math.floor(combo / 5));
 function startRun() {
-  clearItems(); score = 0; coins = 0; lives = 3; playT = 0; invuln = 0; coinLane = 1; coinRun = 0; rowIndex = 0; nextRowS = ps + 70; go('playing');
+  clearItems(); score = 0; coins = 0; lives = 3; playT = 0; invuln = 0; coinLane = 1; coinRun = 0; rowIndex = 0; nextRowS = ps + 70;
+  combo = 0; comboT = 0; magnetT = 0; shield = false; air = 0; airT = -1; stage = 0; distAcc = 0; jumps = 0;
+  nextGate = (Math.floor((ps - 10) / GATE) + 1) * GATE + 10;
+  go('playing');
 }
-function addItem(bomb, ln, s) {
-  const x = Cx(s) + (ln - 1) * LANE, obj = bomb ? makeBomb() : makeCoin();
-  obj.position.set(x, H(x, s) + (bomb ? 0 : 0.95), -s); scene.add(obj);
-  items.push({ obj, bomb, x, s, spin: Math.random() * 6.28 });
+const MAKE = { coin: makeCoin, bomb: makeBomb, gem: makeGem, heart: makeHeart, magnet: makeMagnet, shield: makeShieldItem };
+function addItem(type, ln, s, h = 0) {
+  const x = Cx(s) + (ln - 1) * LANE; let obj;
+  if (type === 'ramp') obj = makeRamp(x, s);
+  else { obj = MAKE[type](); obj.position.set(x, H(x, s) + (type === 'bomb' ? 0 : 0.95) + h, -s); }
+  scene.add(obj);
+  items.push({ obj, type, x, s, h, spin: Math.random() * 6.28, used: false });
+}
+function pickPower() {
+  const r = Math.random();
+  if (lives < 3 && r < 0.3) return 'heart';
+  if (r < 0.55) return 'magnet';
+  if (r < 0.8 && !shield) return 'shield';
+  return 'gem';
 }
 function spawnRow() {
   const s = nextRowS;
   if (coinRun <= 0) { coinLane = clamp(coinLane + Math.floor(Math.random() * 3) - 1, 0, 2); coinRun = 3 + Math.floor(Math.random() * 4); }
-  coinRun--; addItem(false, coinLane, s);
+  coinRun--;
   const diff = invLerp(0, 90, playT);
-  if (rowIndex % 2 === 1 && Math.random() < lerp(0.35, 0.75, diff)) {
-    const a = (coinLane + 1 + Math.floor(Math.random() * 2)) % 3;        // 炸彈不會放在金幣那一道
-    addItem(true, a, s);
-    if (Math.random() < lerp(0.1, 0.45, diff)) addItem(true, 3 - a - coinLane, s);
+  if (rowIndex > 4 && rowIndex % 9 === 5) addItem('ramp', coinLane, s);              // 跳台那一排不放炸彈
+  else {
+    addItem(rowIndex > 2 && rowIndex % 7 === 3 ? pickPower() : 'coin', coinLane, s);
+    if (rowIndex % 2 === 1 && Math.random() < lerp(0.35, 0.75, diff)) {
+      const a = (coinLane + 1 + Math.floor(Math.random() * 2)) % 3;        // 炸彈不會放在金幣那一道
+      addItem('bomb', a, s);
+      if (Math.random() < lerp(0.1, 0.45, diff)) addItem('bomb', 3 - a - coinLane, s);
+    }
   }
   rowIndex++; nextRowS += Math.max(9, speed * 0.5);
 }
@@ -604,25 +668,56 @@ function burst(fx, p, n, spd, life, color) {
     fx.emit(p, [Math.cos(a) * Math.cos(e) * k, Math.sin(e) * k + 1.5, Math.sin(a) * Math.cos(e) * k - speed * 0.5], life * (0.6 + Math.random() * 0.4), color(i));
   }
 }
+function takeoff(ln) {
+  airT = 0; jumps++; sfxTone([392, 523, 784], 0.06);
+  for (const t of [0.25, 0.42, 0.58, 0.75]) addItem('coin', ln, ps + speed * AIR_DUR * t, 4 * AIR_H * t * (1 - t));   // 空中的金幣沿著跳躍弧線
+}
+// 每個畫格:跳躍、連擊計時、里程分數、過關
+function updateRun(dt, px, py) {
+  if (airT >= 0) {
+    airT += dt; const t = airT / AIR_DUR;
+    if (t >= 1) { airT = -1; air = 0; score += 20 * mult(); setNotice(`漂亮落地 +${20 * mult()}`); burst(spray, [px, py + 0.2, -ps], 30, 6, 0.6, () => [1, 1, 1, 0.9]); }
+    else air = 4 * AIR_H * t * (1 - t);
+  }
+  if (phase !== 'playing') return;
+  if (comboT > 0) { comboT -= dt; if (comboT <= 0) combo = 0; }
+  if (magnetT > 0) magnetT -= dt;
+  distAcc += speed * dt; while (distAcc >= 10) { distAcc -= 10; score += 1; }
+  if (ps >= nextGate) { nextGate += GATE; stage++; score += 100; setNotice(`第 ${stage} 關通過!+100`); sfxTone([523, 659, 784, 1047], 0.09); }
+}
 function updateItems(dt, px) {
   const t = performance.now() / 1000;
   for (let i = items.length - 1; i >= 0; i--) {
-    const it = items[i];
-    if (it.bomb) { const k = 0.8 + 0.5 * Math.abs(Math.sin(t * 9 + it.spin)); it.obj.getObjectByName('spark').scale.setScalar(k); it.obj.getObjectByName('halo').scale.setScalar(0.7 * k); }
-    else { it.spin += 3.5 * dt; it.obj.rotation.y = it.spin; }
-    let hit = phase === 'playing' && Math.abs(it.s - ps) < 1.0 && Math.abs(it.x - px) < 1.1;
-    const p = [it.obj.position.x, it.obj.position.y + (it.bomb ? 0.5 : 0), it.obj.position.z];
-    if (hit && !it.bomb) { coins++; score += 10; burst(sparks, p, 16, 5, 0.55, () => [1, 0.8 + Math.random() * 0.2, 0.2 + Math.random() * 0.3]); sfxCoin(); }
-    else if (hit && it.bomb) {
-      if (invuln > 0) hit = false;
+    const it = items[i], ty = it.type, good = ty !== 'bomb' && ty !== 'ramp';
+    if (ty === 'bomb') { const k = 0.8 + 0.5 * Math.abs(Math.sin(t * 9 + it.spin)); it.obj.getObjectByName('spark').scale.setScalar(k); it.obj.getObjectByName('halo').scale.setScalar(0.7 * k); }
+    else if (good) { it.spin += 3.5 * dt; it.obj.rotation.y = it.spin; }
+    if (good && magnetT > 0 && (ty === 'coin' || ty === 'gem') && it.s > ps - 1 && it.s - ps < 26) {       // 磁鐵:把前方的金幣吸過來
+      const k = 1 - Math.exp(-7 * dt); it.x = lerp(it.x, px, k); it.h = lerp(it.h, air, k);
+      it.obj.position.x = it.x; it.obj.position.y = H(it.x, it.s) + 0.95 + it.h;
+    }
+    const near = phase === 'playing' && Math.abs(it.s - ps) < 1.0 && Math.abs(it.x - px) < 1.1;
+    const p = ty === 'ramp' ? [it.x, H(it.x, it.s) + 1, -it.s] : [it.obj.position.x, it.obj.position.y + (ty === 'bomb' ? 0.5 : 0), it.obj.position.z];
+    let hit = false;
+    if (ty === 'ramp') {
+      if (!it.used && airT < 0 && phase === 'playing' && ps > it.s + 0.8 && ps < it.s + 3.4 && Math.abs(it.x - px) < 1.25) { it.used = true; takeoff(Math.round((it.x - Cx(it.s)) / LANE) + 1); }
+    } else if (good && near && Math.abs(air - it.h) < 1.4) {
+      hit = true;
+      if (ty === 'coin') { coins++; combo++; comboT = 3; score += 10 * mult(); burst(sparks, p, 16, 5, 0.55, () => [1, 0.8 + Math.random() * 0.2, 0.2 + Math.random() * 0.3]); sfxCoin(); }
+      else if (ty === 'gem') { score += 50 * mult(); setNotice(`寶石 +${50 * mult()}`); burst(sparks, p, 24, 6, 0.6, () => [0.3, 0.9, 1]); sfxTone([1047, 1319, 1568]); }
+      else if (ty === 'heart') { lives = Math.min(3, lives + 1); setNotice('生命 +1'); burst(sparks, p, 24, 6, 0.6, () => [1, 0.3, 0.4]); sfxTone([659, 880, 1175]); }
+      else if (ty === 'magnet') { magnetT = 7; setNotice('磁鐵:自動吸金幣 7 秒'); burst(sparks, p, 24, 6, 0.6, () => [1, 0.4, 0.4]); sfxTone([440, 660, 880]); }
+      else if (ty === 'shield') { shield = true; setNotice('護盾:可以擋一次炸彈'); burst(sparks, p, 24, 6, 0.6, () => [0.4, 0.7, 1]); sfxTone([523, 784, 1047]); }
+    } else if (ty === 'bomb' && near && air < 0.9 && invuln <= 0) {
+      hit = true; sfxBoom();
+      burst(sparks, p, 40, 11, 0.7, () => [1, 0.45 + Math.random() * 0.4, 0.1]);          // 火花與煙,不會整個畫面閃
+      burst(smoke, p, 26, 4, 1.1, () => { const g = 0.15 + Math.random() * 0.2; return [g, g, g + 0.02, 0.8]; });
+      if (shield) { shield = false; invuln = 1; shake = 0.25; setNotice('護盾擋下炸彈'); }
       else {
-        lives--; invuln = 1.5; shake = 0.5; speed *= 0.55; sfxBoom();
-        burst(sparks, p, 40, 11, 0.7, () => [1, 0.45 + Math.random() * 0.4, 0.1]);          // 火花與煙,不會整個畫面閃
-        burst(smoke, p, 26, 4, 1.1, () => { const g = 0.15 + Math.random() * 0.2; return [g, g, g + 0.02, 0.8]; });
+        lives--; invuln = 1.5; shake = 0.5; speed *= 0.55; combo = 0;
         if (lives <= 0) { if (score > best) { best = score; localStorage.setItem(KEY_BEST, best); } go('over'); }
       }
     }
-    if (hit || it.s < ps - 8) { scene.remove(it.obj); items.splice(i, 1); }
+    if (hit || it.s < ps - 8) { scene.remove(it.obj); if (ty === 'ramp') it.obj.geometry.dispose(); items.splice(i, 1); }
   }
 }
 
@@ -661,19 +756,23 @@ const _look = new THREE.Vector3(), _tgt = new THREE.Vector3();
 function place(dt) {
   const px = Cx(ps) + laneX, py = H(px, ps);
   const ax = Cx(ps + 1.5) + laneX;
-  player.position.set(px, py, -ps);
+  player.position.set(px, py + air, -ps);
   _tgt.set(px + (ax - px) + laneVel * 0.04, H(ax, ps + 1.5), -(ps + 1.5)); player.lookAt(_tgt);
   lean = lerp(lean, clamp(laneVel * 2.6, -32, 32), 1 - Math.exp(-14 * dt));
   body.rotation.z = boardBody.rotation.z = lean * Math.PI / 180;
+  const at = airT >= 0 ? airT / AIR_DUR : 0;                                        // 空中:抬板頭,單板轉一圈
+  body.rotation.x = boardBody.rotation.x = -0.35 * Math.sin(Math.PI * at);
+  boardBody.rotation.y = mode === 'board' ? Math.PI * 2 * at * at * (3 - 2 * at) : 0;
+  bubble.visible = shield; if (shield) bubble.scale.setScalar(1 + 0.04 * Math.sin(performance.now() / 150));
   player.visible = !(invuln > 0 && (performance.now() / 100) % 1 < 0.45);
 
   // 雪板揚起的雪霧
-  const n = (speed * 2.2 + Math.abs(laneVel) * 14) * dt, cnt = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0);
+  const n = air > 0.2 ? 0 : (speed * 2.2 + Math.abs(laneVel) * 14) * dt, cnt = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0);
   for (let i = 0; i < cnt; i++) spray.emit([px + (Math.random() - 0.5) * 0.5, py + 0.1, -(ps - 0.6)], [(Math.random() - 0.5) * 2.4 - laneVel * 0.25, 1 + Math.random() * 2.2, -speed * 0.55 + Math.random() * 3], 0.35 + Math.random() * 0.4, [1, 1, 1, 0.8]);
 
   // 鏡頭:在後上方,沿著雪道看向前方
   const cs = ps - 7.6, cx = Cx(cs) + laneX * 0.5, ls = ps + 24;
-  camera.position.set(cx, H(Cx(cs), cs) + 3.7, -cs);
+  camera.position.set(cx, H(Cx(cs), cs) + 3.7 + air * 0.45, -cs);
   if (shake > 0) { shake -= dt; camera.position.x += (Math.random() - 0.5) * shake * 0.9; camera.position.y += (Math.random() - 0.5) * shake * 0.9; }
   _look.set(Cx(ls) + laneX * 0.35, Base(ls) + 2.6, -ls); camera.lookAt(_look); camera.rotateZ(-lean * 0.12 * Math.PI / 180);
   const fov = lerp(camera.fov, 58 + speed * 0.42, 1 - Math.exp(-3 * dt)); if (Math.abs(fov - camera.fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
@@ -686,7 +785,8 @@ function place(dt) {
 
 const $ = id => document.getElementById(id);
 function hud() {
-  $('score').textContent = '分數 ' + score; $('sub').textContent = `金幣 ${coins}   最高 ${best}`;
+  $('score').textContent = '分數 ' + score; $('sub').textContent = `金幣 ${coins}   最高 ${best}` + (stage ? `   第 ${stage + 1} 關` : '');
+  $('power').textContent = [mult() > 1 ? `連擊 x${mult()}` : '', magnetT > 0 ? `🧲 ${Math.ceil(magnetT)}s` : '', shield ? '🛡 護盾' : ''].filter(Boolean).join('   ');
   $('hearts').textContent = '♥'.repeat(Math.max(lives, 0)) + '♡'.repeat(3 - Math.max(lives, 0)); $('kmh').textContent = Math.round(speed * 3.6) + ' km/h';
   $('sensLabel').textContent = `換道角度 ${sens}°(越左越靈敏)`;
   let st;
@@ -734,6 +834,7 @@ function frame(now) {
   laneVel = (laneVel - w * tmp) * ek; laneX = goal + (ch + tmp) * ek;
 
   if (phase === 'playing') { while (nextRowS < ps + 150) spawnRow(); if (invuln > 0) invuln -= dt; }
+  updateRun(dt, Cx(ps) + laneX, H(Cx(ps) + laneX, ps));
   const px = place(dt);
   updateItems(dt, px);
   spray.update(dt); sparks.update(dt); smoke.update(dt);
@@ -746,7 +847,7 @@ updateWorld(0, true);
 requestAnimationFrame(frame);
 
 // 測試用
-window.__ski = { joy, makeCalib, setMode, setStance, get state() { return { phase, ps, lane, laneX, score, coins, lives, speed, tilt, items: items.length, chunks: chunks.size }; }, set: o => { if (o.ps != null) ps = o.ps; if (o.playT != null) playT = o.playT; } };
+window.__ski = { joy, makeCalib, setMode, setStance, give: (t, ln = 1, d = 14) => addItem(t, ln, ps + d), get state() { return { phase, ps, lane, laneX, score, coins, lives, speed, tilt, combo, mult: mult(), magnetT, shield, air, jumps, stage, items: items.length, chunks: chunks.size }; }, set: o => { if (o.ps != null) ps = o.ps; if (o.playT != null) playT = o.playT; } };
 </script>
 </body>
 </html>
