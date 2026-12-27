@@ -37,6 +37,8 @@ public class SkiGame : MonoBehaviour
     AudioSource audioSrc; AudioClip coinClip, boomClip, jumpClip, powerClip, gateClip;
     GameObject coinProto, bombProto, gemProto, heartProto, magnetProto, shieldProto, bubble;
     Material[] rampMats;
+    Rig skiRig, boardRig;
+    AudioSource coinSrc, carveSrc, windSrc, musicSrc; AudioClip beepClip, goClip, overClip, landClip, startClip; bool muted; int lastBeep;
     int combo, stage, jumps; float comboT, magnetT, air, airT = -1f, distAcc, nextGate, leanCur; bool shield;
     int Mult { get { return 1 + Mathf.Min(4, combo / 5); } }
     readonly List<Item> items = new List<Item>();
@@ -92,7 +94,7 @@ public class SkiGame : MonoBehaviour
         joy.Calibration = c;
         for (int i = 0; i < 2; i++)
         {
-            float off = board ? 0.05f : 0.23f;
+            float off = board ? 0.05f : 0.27f;
             trails[i].transform.localPosition = new Vector3((i == 0 ? -1 : 1) * off, 0.04f, -0.7f);
             trails[i].startWidth = trails[i].endWidth = board ? 0.18f : 0.13f;
             trails[i].Clear();
@@ -143,34 +145,14 @@ public class SkiGame : MonoBehaviour
         player.SetParent(transform, false);
         body = new GameObject("Body").transform;
         body.SetParent(player, false);
-        body.localScale = Vector3.one * 1.35f;
-
-        var jacket = Mats.Lit(new Color(0.90f, 0.20f, 0.16f), 0.35f);
-        var pants = Mats.Lit(new Color(0.12f, 0.17f, 0.32f), 0.25f);
-        var dark = Mats.Lit(new Color(0.10f, 0.10f, 0.12f), 0.45f);
-        var helmet = Mats.Lit(new Color(0.96f, 0.80f, 0.16f), 0.6f);
-        var skiMat = Mats.Lit(new Color(0.10f, 0.55f, 0.85f), 0.6f);
-        var glove = Mats.Lit(new Color(0.95f, 0.95f, 0.97f), 0.3f);
-        var metal = Mats.Lit(new Color(0.75f, 0.77f, 0.80f), 0.7f, 0.8f);
-
-        for (int s = -1; s <= 1; s += 2)
-        {
-            float x = s * 0.17f;
-            Part(PrimitiveType.Cube, body, new Vector3(x, 0.02f, 0.12f), new Vector3(0.11f, 0.025f, 1.75f), Vector3.zero, skiMat);
-            Part(PrimitiveType.Cube, body, new Vector3(x, 0.07f, 0.98f), new Vector3(0.11f, 0.025f, 0.2f), new Vector3(-28, 0, 0), skiMat);
-            Part(PrimitiveType.Cube, body, new Vector3(x, 0.11f, 0.02f), new Vector3(0.14f, 0.16f, 0.32f), Vector3.zero, dark);
-            Part(PrimitiveType.Capsule, body, new Vector3(x, 0.36f, 0.05f), new Vector3(0.17f, 0.20f, 0.17f), new Vector3(22, 0, 0), pants);
-            Part(PrimitiveType.Capsule, body, new Vector3(x, 0.68f, 0.03f), new Vector3(0.19f, 0.20f, 0.19f), new Vector3(-24, 0, 0), pants);
-            // 手臂、手套、雪杖
-            Part(PrimitiveType.Capsule, body, new Vector3(s * 0.30f, 1.08f, 0.14f), new Vector3(0.13f, 0.22f, 0.13f), new Vector3(-55, 0, s * 18), jacket);
-            Part(PrimitiveType.Sphere, body, new Vector3(s * 0.36f, 0.93f, 0.33f), new Vector3(0.14f, 0.14f, 0.14f), Vector3.zero, glove);
-            Part(PrimitiveType.Cylinder, body, new Vector3(s * 0.40f, 0.62f, -0.12f), new Vector3(0.025f, 0.62f, 0.025f), new Vector3(-55, 0, s * 6), metal);
-        }
-        Part(PrimitiveType.Capsule, body, new Vector3(0, 1.10f, 0.10f), new Vector3(0.44f, 0.33f, 0.32f), new Vector3(24, 0, 0), jacket);
-        Part(PrimitiveType.Cube, body, new Vector3(0, 1.15f, -0.13f), new Vector3(0.30f, 0.36f, 0.16f), new Vector3(24, 0, 0), dark);
-        Part(PrimitiveType.Sphere, body, new Vector3(0, 1.56f, 0.24f), new Vector3(0.29f, 0.29f, 0.29f), Vector3.zero, helmet);
-        Part(PrimitiveType.Cube, body, new Vector3(0, 1.56f, 0.36f), new Vector3(0.24f, 0.08f, 0.08f), Vector3.zero, dark);
-        BuildBoarder(dark, glove);
+        body.localScale = Vector3.one * 1.6f;
+        boardBody = new GameObject("BoardBody").transform;
+        boardBody.SetParent(player, false);
+        boardBody.localScale = Vector3.one * 1.6f;
+        rider = new GameObject("Rider").transform;
+        rider.SetParent(boardBody, false);
+        skiRig = new Rig(body, false);
+        boardRig = new Rig(rider, true);
         playerRenderers = player.GetComponentsInChildren<Renderer>(true);
 
         // 雪板在雪上留下的痕跡
@@ -192,33 +174,6 @@ public class SkiGame : MonoBehaviour
             tr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             trails[s < 0 ? 0 : 1] = tr;
         }
-    }
-
-    /// <summary>單板滑雪者:橫站在板上。rider 本身面向 +z、左腳在 -x;轉 90 度後前腳朝前進方向。</summary>
-    void BuildBoarder(Material dark, Material glove)
-    {
-        boardBody = new GameObject("BoardBody").transform;
-        boardBody.SetParent(player, false);
-        boardBody.localScale = Vector3.one * 1.35f;
-        rider = new GameObject("Rider").transform;
-        rider.SetParent(boardBody, false);
-        var jacket = Mats.Lit(new Color(0.09f, 0.64f, 0.42f), 0.35f);
-        var pants = Mats.Lit(new Color(0.17f, 0.18f, 0.23f), 0.25f);
-        var helmet = Mats.Lit(new Color(0.95f, 0.42f, 0.11f), 0.6f);
-        var deck = Mats.Lit(new Color(0.84f, 0.12f, 0.41f), 0.6f);
-        Part(PrimitiveType.Cube, rider, new Vector3(0, 0.03f, 0), new Vector3(1.25f, 0.035f, 0.29f), Vector3.zero, deck);
-        for (int s = -1; s <= 1; s += 2)
-        {
-            Part(PrimitiveType.Cylinder, rider, new Vector3(s * 0.625f, 0.03f, 0), new Vector3(0.29f, 0.0175f, 0.29f), Vector3.zero, deck);
-            Part(PrimitiveType.Cube, rider, new Vector3(s * 0.27f, 0.14f, 0.01f), new Vector3(0.17f, 0.19f, 0.31f), Vector3.zero, dark);
-            Part(PrimitiveType.Capsule, rider, new Vector3(s * 0.27f, 0.40f, 0.04f), new Vector3(0.18f, 0.20f, 0.18f), new Vector3(20, 0, 0), pants);
-            Part(PrimitiveType.Capsule, rider, new Vector3(s * 0.22f, 0.72f, 0.02f), new Vector3(0.20f, 0.20f, 0.20f), new Vector3(-22, 0, -s * 10), pants);
-            Part(PrimitiveType.Capsule, rider, new Vector3(s * 0.40f, 1.16f, 0.06f), new Vector3(0.13f, 0.24f, 0.13f), new Vector3(10, 0, -s * 62), jacket);
-            Part(PrimitiveType.Sphere, rider, new Vector3(s * 0.62f, 1.04f, 0.10f), new Vector3(0.14f, 0.14f, 0.14f), Vector3.zero, glove);
-        }
-        Part(PrimitiveType.Capsule, rider, new Vector3(0, 1.12f, 0.06f), new Vector3(0.44f, 0.33f, 0.32f), new Vector3(14, 0, 0), jacket);
-        Part(PrimitiveType.Sphere, rider, new Vector3(-0.03f, 1.60f, 0.14f), new Vector3(0.29f, 0.29f, 0.29f), Vector3.zero, helmet);
-        Part(PrimitiveType.Cube, rider, new Vector3(-0.13f, 1.60f, 0.20f), new Vector3(0.10f, 0.08f, 0.22f), new Vector3(0, -28, 0), dark);   // 護目鏡朝前腳方向
     }
 
     ParticleSystem MakeFx(string name, Transform parent, Material mat, bool loop)
@@ -367,15 +322,17 @@ public class SkiGame : MonoBehaviour
 
     void BuildAudio()
     {
-        audioSrc = gameObject.AddComponent<AudioSource>();
-        audioSrc.playOnAwake = false;
         const int SR = 44100;
-        var a = new float[SR * 3 / 10];
+        audioSrc = gameObject.AddComponent<AudioSource>(); audioSrc.playOnAwake = false;
+        coinSrc = gameObject.AddComponent<AudioSource>(); coinSrc.playOnAwake = false;
+        muted = PlayerPrefs.GetInt("ski_mute", 0) == 1; AudioListener.volume = muted ? 0f : 1f;
+
+        // 金幣:清脆的「叮叮」(兩個正弦波)
+        var a = new float[SR * 4 / 10];
         for (int i = 0; i < a.Length; i++)
         {
-            float t = i / (float)SR;
-            float f = t < 0.07f ? 988f : 1319f;
-            a[i] = Mathf.Sin(t * f * Mathf.PI * 2) * Mathf.Exp(-t * 9f) * 0.35f;
+            float t = i / (float)SR, f = t < 0.07f ? 988f : 1319f;
+            a[i] = (Mathf.Sin(t * f * Mathf.PI * 2) * 0.3f + Mathf.Sin(t * f * 2 * Mathf.PI * 2) * 0.1f) * Mathf.Exp(-t * 9f);
         }
         coinClip = AudioClip.Create("coin", a.Length, 1, SR, false); coinClip.SetData(a, 0);
         var b = new float[SR * 7 / 10];
@@ -390,6 +347,104 @@ public class SkiGame : MonoBehaviour
         jumpClip = Tone("jump", new[] { 392f, 523f, 784f }, 0.06f);
         powerClip = Tone("power", new[] { 523f, 784f, 1047f }, 0.07f);
         gateClip = Tone("gate", new[] { 523f, 659f, 784f, 1047f }, 0.09f);
+        beepClip = Tone("beep", new[] { 587f }, 0.1f);
+        goClip = Tone("go", new[] { 880f }, 0.1f);
+        startClip = Tone("start", new[] { 523f, 784f, 1047f }, 0.08f);
+        overClip = Tone("over", new[] { 523f, 415f, 330f, 262f }, 0.16f);
+
+        // 落地的悶響、持續的刮雪聲與風聲:都由雜訊濾出來
+        landClip = NoiseClip("land", 0.25f, 0.07f, 0f, true, 5);
+        carveSrc = Loop(NoiseClip("carve", 2f, 0.45f, 0.25f, false, 7));
+        windSrc = Loop(NoiseClip("wind", 2f, 0.05f, 0f, false, 11));
+        musicSrc = Loop(MusicLoop());
+    }
+
+    AudioSource Loop(AudioClip clip)
+    {
+        var src = gameObject.AddComponent<AudioSource>();
+        src.clip = clip; src.loop = true; src.volume = 0f; src.Play();
+        return src;
+    }
+
+    /// <summary>濾過的雜訊。lowpass 越小越悶;highpass 大於 0 會去掉低頻(刮雪的沙沙聲)。</summary>
+    static AudioClip NoiseClip(string name, float seconds, float lowpass, float highpass, bool decay, int seed)
+    {
+        const int SR = 44100;
+        int n = (int)(SR * seconds); var d = new float[n];
+        var rng = new System.Random(seed); float lp = 0, lp2 = 0, hp = 0, peak = 1e-4f;
+        for (int i = 0; i < n; i++)
+        {
+            float x = (float)rng.NextDouble() * 2 - 1;
+            lp += (x - lp) * lowpass; lp2 += (lp - lp2) * lowpass;
+            float y = lp2;
+            if (highpass > 0) { hp += (y - hp) * highpass; y -= hp; }
+            if (decay) { float k = 1f - i / (float)n; y *= k * k; }
+            d[i] = y; peak = Mathf.Max(peak, Mathf.Abs(y));
+        }
+        int fade = decay ? 0 : SR / 10;                  // 循環用的聲音:頭尾交叉淡化,接起來沒有喀聲
+        for (int i = 0; i < fade; i++) { float k = i / (float)fade; d[i] = d[i] * k + d[n - fade + i] * (1 - k); }
+        int len = n - fade; var o = new float[len];
+        for (int i = 0; i < len; i++) o[i] = d[i] / peak * 0.8f;
+        var c = AudioClip.Create(name, len, 1, SR, false); c.SetData(o, 0);
+        return c;
+    }
+
+    /// <summary>背景音樂:C–G–Am–F 的輕快循環(低音、琶音、長音、鼓),預先算成一段可循環的聲音。</summary>
+    static AudioClip MusicLoop()
+    {
+        const int SR = 44100; const float BPM = 116f;
+        float stepT = 60f / BPM / 4f; int n = (int)(SR * stepT * 64); var d = new float[n];
+        float[] roots = { 65.41f, 49.00f, 55.00f, 43.65f };
+        float[][] tri = { new[] { 523.25f, 659.25f, 783.99f }, new[] { 493.88f, 587.33f, 783.99f }, new[] { 523.25f, 659.25f, 880.00f }, new[] { 523.25f, 698.46f, 880.00f } };
+        int[] arp = { 0, 1, 2, 1, 0, 2, 1, 2 };
+        var rng = new System.Random(21);
+        // type: 0 三角波、1 方波、2 正弦波、3 大鼓、4 腳踏鈸
+        System.Action<int, float, float, float, float> add = (type, f, t0, dur, vol) =>
+        {
+            int start = (int)(t0 * SR), count = (int)((dur + 0.05f) * SR); float ph = 0, prev = 0;
+            for (int i = 0; i < count; i++)
+            {
+                float t = i / (float)SR, env = Mathf.Min(1f, t / 0.01f) * Mathf.Exp(-t * 5f / dur), w;
+                float freq = type == 3 ? Mathf.Lerp(150f, 45f, Mathf.Clamp01(t / 0.12f)) : f;
+                ph += freq / SR; float fr = ph - Mathf.Floor(ph);
+                if (type == 0) w = Mathf.Abs(fr * 4f - 2f) - 1f;
+                else if (type == 1) w = fr < 0.5f ? 1f : -1f;
+                else if (type == 4) { float r = (float)rng.NextDouble() * 2 - 1; w = r - prev; prev = r; }
+                else w = Mathf.Sin(ph * Mathf.PI * 2);
+                d[(start + i) % n] += w * env * vol;       // 尾音繞回開頭,循環時不會斷
+            }
+        };
+        for (int st = 0; st < 64; st++)
+        {
+            int ch = st / 16, s16 = st % 16; float t0 = st * stepT;
+            if (s16 == 0 || s16 == 6 || s16 == 8 || s16 == 14) add(0, roots[ch] * 2, t0, 0.3f, 0.5f);
+            if (s16 % 2 == 0) add(1, tri[ch][arp[s16 / 2]], t0, 0.16f, 0.07f);
+            if (s16 == 0) add(2, tri[ch][0] / 2, t0, stepT * 15, 0.12f);
+            if (s16 % 8 == 0) add(3, 0, t0, 0.16f, 0.5f);
+            if (s16 % 4 == 2) add(4, 0, t0, 0.04f, 0.10f);
+        }
+        float peak = 1e-4f; for (int i = 0; i < n; i++) peak = Mathf.Max(peak, Mathf.Abs(d[i]));
+        for (int i = 0; i < n; i++) d[i] = d[i] / peak * 0.9f;
+        var c = AudioClip.Create("music", n, 1, SR, false); c.SetData(d, 0);
+        return c;
+    }
+
+    void SetMuted(bool m) { muted = m; AudioListener.volume = m ? 0f : 1f; PlayerPrefs.SetInt("ski_mute", m ? 1 : 0); PlayerPrefs.Save(); }
+
+    void UpdateAudio(float dt)
+    {
+        float k = Mathf.Clamp01(speed / MAX_SPEED), f = 1f - Mathf.Exp(-8f * dt); bool airborne = air > 0.2f;
+        carveSrc.volume = Mathf.Lerp(carveSrc.volume, airborne ? 0f : 0.05f + 0.16f * k + Mathf.Min(0.25f, Mathf.Abs(laneVel) * 0.035f), f);
+        carveSrc.pitch = 0.8f + 0.5f * k;
+        windSrc.volume = Mathf.Lerp(windSrc.volume, 0.08f + 0.35f * k + (airborne ? 0.25f : 0f), f);
+        musicSrc.volume = Mathf.Lerp(musicSrc.volume, phase == Phase.Playing ? 0.35f : 0.15f, 1f - Mathf.Exp(-2.5f * dt));
+        // 倒數嗶聲
+        if (phase == Phase.Countdown || phase == Phase.CalibNeutral || phase == Phase.CalibRight)
+        {
+            int n = Mathf.Clamp(Mathf.CeilToInt(5f - phaseT), 1, 5);
+            if (n != lastBeep) { lastBeep = n; audioSrc.PlayOneShot(n == 1 ? goClip : beepClip, 0.6f); }
+        }
+        else lastBeep = 0;
     }
 
     static AudioClip Tone(string name, float[] freqs, float step)
@@ -416,8 +471,10 @@ public class SkiGame : MonoBehaviour
         phaseT += dt; if (noticeT > 0) noticeT -= dt;
 
         bool kl, kr, kRestart, kRecal;
-        bool kMode, kStance;
-        ReadKeys(out kl, out kr, out kRestart, out kRecal, out kMode, out kStance);
+        bool kMode, kStance, kMute;
+        ReadKeys(out kl, out kr, out kRestart, out kRecal, out kMode, out kStance, out kMute);
+        if (kMute) SetMuted(!muted);
+        UpdateAudio(dt);
         if (kMode) SetMode(!board);
         if (kStance && board) SetStance(!goofy);
 
@@ -540,6 +597,7 @@ public class SkiGame : MonoBehaviour
         nextRowZ = pz + 70f;
         combo = 0; comboT = 0; magnetT = 0; shield = false; air = 0; airT = -1f; stage = 0; distAcc = 0; jumps = 0;
         nextGate = (Mathf.Floor((pz - 10f) / GATE) + 1) * GATE + 10f;
+        audioSrc.PlayOneShot(startClip, 0.7f);
         Go(Phase.Playing);
     }
 
@@ -645,7 +703,7 @@ public class SkiGame : MonoBehaviour
             airT += dt; float t = airT / AIR_DUR;
             if (t >= 1)
             {
-                airT = -1f; air = 0; score += 20 * Mult; Notice("漂亮落地 +" + 20 * Mult);
+                airT = -1f; air = 0; audioSrc.PlayOneShot(landClip, 0.9f); score += 20 * Mult; Notice("漂亮落地 +" + 20 * Mult);
                 coinFx.transform.position = pos + Vector3.up * 0.3f; coinFx.Emit(20);
             }
             else air = 4 * AIR_H * t * (1 - t);
@@ -693,10 +751,10 @@ public class SkiGame : MonoBehaviour
             else if (good && near && Mathf.Abs(air - it.h) < 1.4f)
             {
                 hit = true;
-                coinFx.transform.position = it.go.transform.position; coinFx.Emit(it.kind == Kind.Coin ? 14 : 26);
+                coinFx.transform.position = it.go.transform.position; coinFx.Emit(it.kind == Kind.Coin ? 7 : 26);
                 switch (it.kind)
                 {
-                    case Kind.Coin: coins++; combo++; comboT = 3f; score += 10 * Mult; audioSrc.PlayOneShot(coinClip, 0.7f); break;
+                    case Kind.Coin: coins++; combo++; comboT = 3f; score += 10 * Mult; coinSrc.pitch = Mathf.Pow(2f, Mathf.Min(combo, 8) / 12f); coinSrc.PlayOneShot(coinClip, 0.8f); break;   // 連擊越高音越高
                     case Kind.Gem: score += 50 * Mult; Notice("寶石 +" + 50 * Mult); audioSrc.PlayOneShot(powerClip, 0.8f); break;
                     case Kind.Heart: lives = Mathf.Min(3, lives + 1); Notice("生命 +1"); audioSrc.PlayOneShot(powerClip, 0.8f); break;
                     case Kind.Magnet: magnetT = 7f; Notice("磁鐵:自動吸金幣 7 秒"); audioSrc.PlayOneShot(powerClip, 0.8f); break;
@@ -715,6 +773,7 @@ public class SkiGame : MonoBehaviour
                     if (lives <= 0)
                     {
                         if (score > best) { best = score; PlayerPrefs.SetInt(KEY_BEST, best); PlayerPrefs.Save(); }
+                        audioSrc.PlayOneShot(overClip, 0.8f);
                         Go(Phase.GameOver);
                     }
                 }
@@ -739,6 +798,7 @@ public class SkiGame : MonoBehaviour
         float pitch = -20f * Mathf.Sin(Mathf.PI * at);
         body.localRotation = Quaternion.Euler(pitch, 0, leanCur);
         boardBody.localRotation = Quaternion.Euler(pitch, 360f * at * at * (3 - 2 * at), leanCur);
+        (board ? boardRig : skiRig).Update(0.10f + Mathf.Abs(leanCur) / 32f * 0.10f + 0.012f * Mathf.Sin(Time.time * 5.3f), -leanCur / 32f, at, Time.time, Mathf.Clamp01(speed / MAX_SPEED));
         bubble.SetActive(shield);
 
         bool visible = !(invuln > 0 && Mathf.Repeat(Time.time * 10f, 1f) < 0.45f);
@@ -766,15 +826,16 @@ public class SkiGame : MonoBehaviour
     }
 
     // ======================== 鍵盤(備用) ========================
-    static void ReadKeys(out bool left, out bool right, out bool restart, out bool recal, out bool mode, out bool stance)
+    static void ReadKeys(out bool left, out bool right, out bool restart, out bool recal, out bool mode, out bool stance, out bool mute)
     {
-        left = right = restart = recal = mode = stance = false;
+        left = right = restart = recal = mode = stance = mute = false;
 #if ENABLE_LEGACY_INPUT_MANAGER
         left = Input.GetKey(KeyCode.LeftArrow) || Input.GetKey(KeyCode.A);
         right = Input.GetKey(KeyCode.RightArrow) || Input.GetKey(KeyCode.D);
         restart = Input.GetKeyDown(KeyCode.R);
         recal = Input.GetKeyDown(KeyCode.C);
         mode = Input.GetKeyDown(KeyCode.M);
+        mute = Input.GetKeyDown(KeyCode.N);
         stance = Input.GetKeyDown(KeyCode.G);
 #elif ENABLE_INPUT_SYSTEM
         var k = UnityEngine.InputSystem.Keyboard.current;
@@ -784,6 +845,7 @@ public class SkiGame : MonoBehaviour
         restart = k.rKey.wasPressedThisFrame;
         recal = k.cKey.wasPressedThisFrame;
         mode = k.mKey.wasPressedThisFrame;
+        mute = k.nKey.wasPressedThisFrame;
         stance = k.gKey.wasPressedThisFrame;
 #endif
     }
@@ -835,6 +897,7 @@ public class SkiGame : MonoBehaviour
         if (GUI.Button(new Rect(150, 720 - 140, 170, 34), "單板 Snowboard", btn)) SetMode(true);
         GUI.color = Color.white;
         if (board && GUI.Button(new Rect(326, 720 - 140, 220, 34), goofy ? "Goofy(右腳在前)" : "Regular(左腳在前)", btn)) SetStance(!goofy);
+        if (GUI.Button(new Rect(board ? 552 : 326, 720 - 140, 120, 34), muted ? "聲音:關" : "聲音:開", btn)) SetMuted(!muted);
 
         // 左下:Joy-Con 狀態與靈敏度
         small.alignment = TextAnchor.MiddleLeft;

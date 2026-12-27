@@ -33,9 +33,14 @@
 - 道具:寶石(50 分)、愛心(補一條命)、磁鐵(7 秒內自動吸金幣)、護盾(擋一次炸彈)。
 - 每滑 10 公尺 +1 分;每 320 公尺通過一個拱門算過一關,+100 分。
 
+【聲音】
+- 有背景音樂、刮雪聲、風聲、金幣(連擊越高音越高)、倒數、起跳、落地、道具、過關、結束音效,全部由程式合成。
+- 左下角按鈕或鍵盤 N 可以關閉聲音。網頁版要先用滑鼠點一下畫面才會出聲(瀏覽器的規定)。
+
 【檔案】
 Assets\SkiGame\Scripts\SkiGame.cs   遊戲流程、角色、金幣炸彈、畫面文字
 Assets\SkiGame\Scripts\World.cs     雪山地形、樹、岩石、小屋、旗門、遠山、天空
+Assets\SkiGame\Scripts\Rig.cs       人物骨架(有關節的滑雪者、雪板、雪杖、單板)
 Assets\SkiGame\Scripts\JoyCon.cs    Joy-Con 連線與傾斜角度計算
 Assets\SkiGame\Scripts\Mats.cs      材質與貼圖
 Assets\SkiGame\Scripts\MeshBuilder.cs 模型產生
