@@ -1,0 +1,30 @@
+# Joy-Con 滑雪(Unity 版)
+
+用 Switch 1 Joy-Con 的傾斜換道的滑雪遊戲:三條雪道,吃金幣、躲炸彈。地形、角色、特效全部由程式產生。
+
+```
+
+【安裝】
+1. 開 Unity Hub,新增專案。範本選「Universal 3D」或「3D (Built-In Render Pipeline)」都可以,
+   Unity 版本 2021.3 以上(含 Unity 6)。
+2. 專案開好後,把這個壓縮檔裡的 Assets\SkiGame 整個資料夾,拖進 Unity 的 Project 視窗的 Assets 底下。
+3. 按上方的 ▶ Play。不用擺場景,遊戲會自己建立雪山、角色和鏡頭。
+
+【Joy-Con】
+- 先在 Windows 藍牙配對好 Joy-Con,並關掉 Steam 和瀏覽器裡的 ski.html(同時只能有一個程式讀 Joy-Con)。
+- 第一次會校正兩步,各倒數 5 秒:1/2 保持回正不動,2/2 往右傾斜後停住。
+  不管 Joy-Con 怎麼固定都可以,傾斜 6 度以上就算過關,不用傾到最大。
+- 校正會存起來,之後按 Play 直接沿用。要重新校正按鍵盤 C。
+- 左下角滑桿調換道角度(2~20 度,預設 5 度,越左越靈敏)。
+- 沒有 Joy-Con 也能玩:鍵盤 ← → 換道,R 重新開始。
+
+【檔案】
+Assets\SkiGame\Scripts\SkiGame.cs   遊戲流程、角色、金幣炸彈、畫面文字
+Assets\SkiGame\Scripts\World.cs     雪山地形、樹、岩石、小屋、旗門、遠山、天空
+Assets\SkiGame\Scripts\JoyCon.cs    Joy-Con 連線與傾斜角度計算
+Assets\SkiGame\Scripts\Mats.cs      材質與貼圖
+Assets\SkiGame\Scripts\MeshBuilder.cs 模型產生
+Assets\SkiGame\Plugins\x86_64\hidapi.dll  讀取 Joy-Con 用的函式庫(libusb/hidapi 0.14.0,Windows 64 位元)
+```
+
+`hidapi.dll` 來自 [libusb/hidapi](https://github.com/libusb/hidapi) 0.14.0 的官方 Windows 版本。

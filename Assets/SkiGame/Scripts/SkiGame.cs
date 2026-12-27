@@ -1,0 +1,661 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+/// <summary>
+/// Joy-Con 滑雪:三條雪道,傾斜換道,吃金幣、躲炸彈。
+/// 不需要自己擺場景:按下 Play 就會自動建立所有東西。
+/// </summary>
+public class SkiGame : MonoBehaviour
+{
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    static void Boot()
+    {
+        // 關掉場景裡原有的攝影機、燈光,改用遊戲自己的
+        foreach (var c in Resources.FindObjectsOfTypeAll<Camera>()) if (c.gameObject.scene.IsValid()) c.gameObject.SetActive(false);
+        foreach (var l in Resources.FindObjectsOfTypeAll<Light>()) if (l.gameObject.scene.IsValid()) l.gameObject.SetActive(false);
+        foreach (var a in Resources.FindObjectsOfTypeAll<AudioListener>()) if (a.gameObject.scene.IsValid()) a.enabled = false;
+        new GameObject("SkiGame").AddComponent<SkiGame>();
+    }
+
+    enum Phase { Boot, CalibNeutral, CalibRight, Countdown, Playing, GameOver }
+    const float START_SPEED = 16f, MAX_SPEED = 34f, CRUISE = 11f;
+    const string KEY_CALIB = "ski_calib_v1", KEY_SENS = "ski_sens", KEY_BEST = "ski_best";
+
+    class Item { public GameObject go; public bool bomb; public float x, z, spin; }
+
+    World world;
+    JoyCon joy;
+    Camera cam;
+    Transform player, body;
+    Renderer[] playerRenderers;
+    ParticleSystem snowFx, sprayFx, coinFx, boomFx;
+    AudioSource audioSrc; AudioClip coinClip, boomClip;
+    GameObject coinProto, bombProto;
+    readonly List<Item> items = new List<Item>();
+
+    Phase phase = Phase.Boot;
+    float phaseT;
+    string notice = ""; float noticeT;
+    bool averaging;
+    Vector3 calG0, calBias;
+
+    float pz = 0, laneX = 0, laneVel = 0, speed = CRUISE;
+    int lane = 1;
+    int score, coins, lives = 3, best;
+    float invuln, shake, playT;
+    float nextRowZ; int coinLane = 1, coinRun, rowIndex;
+    float sens = 5f;          // 換道門檻(度)
+    float tilt;               // 目前傾斜角(度),往右為正
+    bool usingJoy;
+
+    Font font; GUIStyle big, mid, small, shadow;
+
+    // ======================== 啟動 ========================
+    void Awake()
+    {
+        Application.targetFrameRate = 120;
+        sens = PlayerPrefs.GetFloat(KEY_SENS, 5f);
+        best = PlayerPrefs.GetInt(KEY_BEST, 0);
+
+        world = new World(transform);
+        BuildCamera();
+        BuildPlayer();
+        BuildEffects();
+        BuildProtos();
+        BuildAudio();
+        world.Update(new Vector3(0, World.Base(0), 0), true);
+
+        joy = new JoyCon();
+        var saved = PlayerPrefs.GetString(KEY_CALIB, "");
+        if (saved.Length > 0)
+        {
+            try { var c = JsonUtility.FromJson<JoyCon.Calib>(saved); if (c.valid) joy.Calibration = c; }
+            catch (System.Exception) { }
+        }
+        joy.Start();
+        PlaceAll(0f);
+    }
+
+    void OnDestroy() { if (joy != null) joy.Stop(); }
+    void OnApplicationQuit() { if (joy != null) joy.Stop(); }
+
+    void BuildCamera()
+    {
+        var go = new GameObject("Camera");
+        go.transform.SetParent(transform, false);
+        go.tag = "MainCamera";
+        cam = go.AddComponent<Camera>();
+        cam.fieldOfView = 62; cam.nearClipPlane = 0.2f; cam.farClipPlane = 1600f;
+        cam.clearFlags = CameraClearFlags.Skybox;
+        cam.allowHDR = true;
+        go.AddComponent<AudioListener>();
+    }
+
+    GameObject Part(PrimitiveType type, Transform parent, Vector3 pos, Vector3 scale, Vector3 euler, Material mat)
+    {
+        var go = GameObject.CreatePrimitive(type);
+        var col = go.GetComponent<Collider>(); if (col != null) Destroy(col);
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = pos; go.transform.localScale = scale; go.transform.localEulerAngles = euler;
+        go.GetComponent<Renderer>().sharedMaterial = mat;
+        return go;
+    }
+
+    void BuildPlayer()
+    {
+        player = new GameObject("Skier").transform;
+        player.SetParent(transform, false);
+        body = new GameObject("Body").transform;
+        body.SetParent(player, false);
+
+        var jacket = Mats.Lit(new Color(0.90f, 0.20f, 0.16f), 0.35f);
+        var pants = Mats.Lit(new Color(0.12f, 0.17f, 0.32f), 0.25f);
+        var dark = Mats.Lit(new Color(0.10f, 0.10f, 0.12f), 0.45f);
+        var helmet = Mats.Lit(new Color(0.96f, 0.80f, 0.16f), 0.6f);
+        var skiMat = Mats.Lit(new Color(0.10f, 0.55f, 0.85f), 0.6f);
+        var glove = Mats.Lit(new Color(0.95f, 0.95f, 0.97f), 0.3f);
+        var metal = Mats.Lit(new Color(0.75f, 0.77f, 0.80f), 0.7f, 0.8f);
+
+        for (int s = -1; s <= 1; s += 2)
+        {
+            float x = s * 0.17f;
+            Part(PrimitiveType.Cube, body, new Vector3(x, 0.02f, 0.12f), new Vector3(0.11f, 0.025f, 1.75f), Vector3.zero, skiMat);
+            Part(PrimitiveType.Cube, body, new Vector3(x, 0.07f, 0.98f), new Vector3(0.11f, 0.025f, 0.2f), new Vector3(-28, 0, 0), skiMat);
+            Part(PrimitiveType.Cube, body, new Vector3(x, 0.11f, 0.02f), new Vector3(0.14f, 0.16f, 0.32f), Vector3.zero, dark);
+            Part(PrimitiveType.Capsule, body, new Vector3(x, 0.36f, 0.05f), new Vector3(0.17f, 0.20f, 0.17f), new Vector3(22, 0, 0), pants);
+            Part(PrimitiveType.Capsule, body, new Vector3(x, 0.68f, 0.03f), new Vector3(0.19f, 0.20f, 0.19f), new Vector3(-24, 0, 0), pants);
+            // 手臂、手套、雪杖
+            Part(PrimitiveType.Capsule, body, new Vector3(s * 0.30f, 1.08f, 0.14f), new Vector3(0.13f, 0.22f, 0.13f), new Vector3(-55, 0, s * 18), jacket);
+            Part(PrimitiveType.Sphere, body, new Vector3(s * 0.36f, 0.93f, 0.33f), new Vector3(0.14f, 0.14f, 0.14f), Vector3.zero, glove);
+            Part(PrimitiveType.Cylinder, body, new Vector3(s * 0.40f, 0.62f, -0.12f), new Vector3(0.025f, 0.62f, 0.025f), new Vector3(-55, 0, s * 6), metal);
+        }
+        Part(PrimitiveType.Capsule, body, new Vector3(0, 1.10f, 0.10f), new Vector3(0.44f, 0.33f, 0.32f), new Vector3(24, 0, 0), jacket);
+        Part(PrimitiveType.Cube, body, new Vector3(0, 1.15f, -0.13f), new Vector3(0.30f, 0.36f, 0.16f), new Vector3(24, 0, 0), dark);
+        Part(PrimitiveType.Sphere, body, new Vector3(0, 1.56f, 0.24f), new Vector3(0.29f, 0.29f, 0.29f), Vector3.zero, helmet);
+        Part(PrimitiveType.Cube, body, new Vector3(0, 1.56f, 0.36f), new Vector3(0.24f, 0.08f, 0.08f), Vector3.zero, dark);
+        playerRenderers = player.GetComponentsInChildren<Renderer>();
+
+        // 雪板在雪上留下的痕跡
+        var trailMat = Mats.Unlit(Color.white);
+        for (int s = -1; s <= 1; s += 2)
+        {
+            var t = new GameObject("Trail");
+            t.transform.SetParent(player, false);
+            t.transform.localPosition = new Vector3(s * 0.17f, 0.04f, -0.7f);
+            t.transform.localRotation = Quaternion.LookRotation(Vector3.up, Vector3.forward);
+            var tr = t.AddComponent<TrailRenderer>();
+            tr.alignment = LineAlignment.TransformZ;
+            tr.time = 1.6f; tr.startWidth = 0.13f; tr.endWidth = 0.13f; tr.minVertexDistance = 0.4f;
+            tr.sharedMaterial = trailMat;
+            var g = new Gradient();
+            g.SetKeys(new[] { new GradientColorKey(new Color(0.62f, 0.72f, 0.88f), 0), new GradientColorKey(new Color(0.62f, 0.72f, 0.88f), 1) },
+                      new[] { new GradientAlphaKey(0.75f, 0), new GradientAlphaKey(0f, 1) });
+            tr.colorGradient = g;
+            tr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        }
+    }
+
+    ParticleSystem MakeFx(string name, Transform parent, Material mat, bool loop)
+    {
+        var go = new GameObject(name);
+        go.transform.SetParent(parent, false);
+        var ps = go.AddComponent<ParticleSystem>();
+        ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        var main = ps.main;
+        main.loop = loop; main.playOnAwake = false;
+        main.simulationSpace = ParticleSystemSimulationSpace.World;
+        var em = ps.emission; em.rateOverTime = 0;
+        var r = go.GetComponent<ParticleSystemRenderer>();
+        r.sharedMaterial = mat;
+        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        return ps;
+    }
+
+    static Gradient Fade(Color a, Color b)
+    {
+        var g = new Gradient();
+        g.SetKeys(new[] { new GradientColorKey(a, 0), new GradientColorKey(b, 1) },
+                  new[] { new GradientAlphaKey(1, 0), new GradientAlphaKey(1, 0.5f), new GradientAlphaKey(0, 1) });
+        return g;
+    }
+
+    void BuildEffects()
+    {
+        var dot = Mats.Unlit(Color.white, Mats.DotTexture());
+
+        // 飄雪
+        snowFx = MakeFx("Snowfall", transform, dot, true);
+        {
+            var main = snowFx.main;
+            main.startLifetime = 5f; main.startSpeed = 0f; main.maxParticles = 4000;
+            main.startSize = new ParticleSystem.MinMaxCurve(0.05f, 0.13f);
+            main.startColor = new Color(1, 1, 1, 0.9f);
+            var em = snowFx.emission; em.rateOverTime = 520;
+            var sh = snowFx.shape; sh.shapeType = ParticleSystemShapeType.Box; sh.scale = new Vector3(70, 2, 120);
+            var vel = snowFx.velocityOverLifetime; vel.enabled = true; vel.space = ParticleSystemSimulationSpace.World;
+            vel.x = new ParticleSystem.MinMaxCurve(-1.6f, 0.4f);
+            vel.y = new ParticleSystem.MinMaxCurve(-4.5f, -3f);
+            vel.z = new ParticleSystem.MinMaxCurve(-0.5f, 0.5f);
+            snowFx.Play();
+        }
+        // 雪板揚起的雪霧
+        sprayFx = MakeFx("Spray", player, dot, true);
+        {
+            sprayFx.transform.localPosition = new Vector3(0, 0.1f, -0.6f);
+            sprayFx.transform.localRotation = Quaternion.Euler(-150, 0, 0);
+            var main = sprayFx.main;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.35f, 0.7f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(2f, 5f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.18f, 0.5f);
+            main.startColor = new Color(1, 1, 1, 0.75f); main.maxParticles = 600; main.gravityModifier = 0.5f;
+            var sh = sprayFx.shape; sh.shapeType = ParticleSystemShapeType.Cone; sh.angle = 24; sh.radius = 0.25f;
+            var col = sprayFx.colorOverLifetime; col.enabled = true; col.color = Fade(Color.white, Color.white);
+            var size = sprayFx.sizeOverLifetime; size.enabled = true; size.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0, 0.6f, 1, 1.8f));
+            sprayFx.Play();
+        }
+        // 吃到金幣的星星
+        coinFx = MakeFx("CoinFx", transform, dot, false);
+        {
+            var main = coinFx.main;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.3f, 0.6f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(2f, 6f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.1f, 0.26f);
+            main.startColor = new Color(1f, 0.86f, 0.25f); main.maxParticles = 300;
+            var sh = coinFx.shape; sh.shapeType = ParticleSystemShapeType.Sphere; sh.radius = 0.3f;
+            var col = coinFx.colorOverLifetime; col.enabled = true; col.color = Fade(new Color(1f, 0.95f, 0.6f), new Color(1f, 0.7f, 0.1f));
+        }
+        // 炸彈:火花與煙,不會整個畫面閃
+        boomFx = MakeFx("BoomFx", transform, dot, false);
+        {
+            var main = boomFx.main;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.4f, 0.9f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(3f, 10f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.3f, 1.0f);
+            main.maxParticles = 400; main.gravityModifier = 0.3f;
+            var sh = boomFx.shape; sh.shapeType = ParticleSystemShapeType.Sphere; sh.radius = 0.4f;
+            var col = boomFx.colorOverLifetime; col.enabled = true; col.color = Fade(new Color(1f, 0.75f, 0.2f), new Color(0.2f, 0.2f, 0.22f));
+        }
+    }
+
+    void BuildProtos()
+    {
+        var hidden = new GameObject("Protos").transform;
+        hidden.SetParent(transform, false);
+
+        coinProto = new GameObject("Coin");
+        coinProto.transform.SetParent(hidden, false);
+        var gold = Mats.Lit(new Color(1f, 0.78f, 0.12f), 0.85f, 0.9f, null, new Color(0.55f, 0.36f, 0.02f));
+        var goldRim = Mats.Lit(new Color(0.92f, 0.62f, 0.08f), 0.8f, 0.9f, null, new Color(0.4f, 0.24f, 0.0f));
+        Part(PrimitiveType.Cylinder, coinProto.transform, Vector3.zero, new Vector3(0.78f, 0.05f, 0.78f), new Vector3(90, 0, 0), goldRim);
+        Part(PrimitiveType.Cylinder, coinProto.transform, Vector3.zero, new Vector3(0.60f, 0.07f, 0.60f), new Vector3(90, 0, 0), gold);
+        coinProto.SetActive(false);
+
+        bombProto = new GameObject("Bomb");
+        bombProto.transform.SetParent(hidden, false);
+        var black = Mats.Lit(new Color(0.07f, 0.07f, 0.09f), 0.75f, 0.3f);
+        var cap = Mats.Lit(new Color(0.45f, 0.45f, 0.48f), 0.6f, 0.8f);
+        var rope = Mats.Lit(new Color(0.75f, 0.62f, 0.42f), 0.1f);
+        var spark = Mats.Lit(new Color(1f, 0.4f, 0.1f), 0.5f, 0f, null, new Color(3f, 0.9f, 0.1f));
+        Part(PrimitiveType.Sphere, bombProto.transform, new Vector3(0, 0.48f, 0), Vector3.one * 0.95f, Vector3.zero, black);
+        Part(PrimitiveType.Cylinder, bombProto.transform, new Vector3(0, 0.97f, 0), new Vector3(0.26f, 0.07f, 0.26f), Vector3.zero, cap);
+        Part(PrimitiveType.Cylinder, bombProto.transform, new Vector3(0.06f, 1.14f, 0), new Vector3(0.05f, 0.13f, 0.05f), new Vector3(0, 0, -25), rope);
+        Part(PrimitiveType.Sphere, bombProto.transform, new Vector3(0.12f, 1.27f, 0), Vector3.one * 0.16f, Vector3.zero, spark).name = "Spark";
+        bombProto.SetActive(false);
+    }
+
+    void BuildAudio()
+    {
+        audioSrc = gameObject.AddComponent<AudioSource>();
+        audioSrc.playOnAwake = false;
+        const int SR = 44100;
+        var a = new float[SR * 3 / 10];
+        for (int i = 0; i < a.Length; i++)
+        {
+            float t = i / (float)SR;
+            float f = t < 0.07f ? 988f : 1319f;
+            a[i] = Mathf.Sin(t * f * Mathf.PI * 2) * Mathf.Exp(-t * 9f) * 0.35f;
+        }
+        coinClip = AudioClip.Create("coin", a.Length, 1, SR, false); coinClip.SetData(a, 0);
+        var b = new float[SR * 7 / 10];
+        var rng = new System.Random(3); float lp = 0;
+        for (int i = 0; i < b.Length; i++)
+        {
+            float t = i / (float)SR;
+            lp = Mathf.Lerp(lp, (float)rng.NextDouble() * 2 - 1, 0.12f);
+            b[i] = (lp * 1.6f + Mathf.Sin(t * 70f * Mathf.PI * 2) * 0.6f) * Mathf.Exp(-t * 6f) * 0.6f;
+        }
+        boomClip = AudioClip.Create("boom", b.Length, 1, SR, false); boomClip.SetData(b, 0);
+    }
+
+    // ======================== 每個畫格 ========================
+    void Update()
+    {
+        float dt = Mathf.Min(Time.deltaTime, 0.05f);
+        phaseT += dt; if (noticeT > 0) noticeT -= dt;
+
+        bool kl, kr, kRestart, kRecal;
+        ReadKeys(out kl, out kr, out kRestart, out kRecal);
+
+        var calib = joy.Calibration;
+        usingJoy = joy.Streaming && calib.valid;
+        tilt = usingJoy ? joy.Angle : 0f;
+
+        UpdatePhase(calib, kRestart, kRecal);
+
+        // ---- 換道 ----
+        bool control = phase == Phase.Playing || phase == Phase.Countdown;
+        if (control)
+        {
+            if (kl || kr) lane = kl && !kr ? 0 : (kr && !kl ? 2 : 1);
+            else if (usingJoy)
+            {
+                if (tilt > sens) lane = 2;
+                else if (tilt < -sens) lane = 0;
+                else if (Mathf.Abs(tilt) < sens * 0.6f) lane = 1;      // 留一點緩衝,避免在邊界來回跳
+            }
+            else lane = 1;
+        }
+        else lane = 1;
+
+        // ---- 前進 ----
+        float targetSpeed = CRUISE;
+        if (phase == Phase.Playing) { playT += dt; targetSpeed = Mathf.Min(MAX_SPEED, START_SPEED + playT * 0.22f); }
+        else if (phase == Phase.GameOver) targetSpeed = 5f;
+        speed = Mathf.MoveTowards(speed, targetSpeed, (speed > targetSpeed ? 14f : 5f) * dt);
+        pz += speed * dt;
+        laneX = Mathf.SmoothDamp(laneX, (lane - 1) * World.LANE, ref laneVel, 0.11f, 60f, dt);
+
+        if (phase == Phase.Playing)
+        {
+            while (nextRowZ < pz + 150f) SpawnRow();
+            if (invuln > 0) invuln -= dt;
+        }
+        UpdateItems(dt);
+        PlaceAll(dt);
+        world.Update(player.position, false);
+    }
+
+    void UpdatePhase(JoyCon.Calib calib, bool kRestart, bool kRecal)
+    {
+        if (kRecal && joy.Streaming) { Go(Phase.CalibNeutral); ClearItems(); }
+        // 遊戲途中才連上、而且還沒校正過:先校正
+        if ((phase == Phase.Countdown || phase == Phase.Playing) && joy.Streaming && !calib.valid) { Go(Phase.CalibNeutral); ClearItems(); }
+        // 校正途中斷線:回到等待
+        if ((phase == Phase.CalibNeutral || phase == Phase.CalibRight) && !joy.Streaming) Go(Phase.Boot);
+
+        switch (phase)
+        {
+            case Phase.Boot:
+                if (joy.Streaming)
+                {
+                    if (calib.valid) { Notice("沿用上次的校正 ✅"); Go(Phase.Countdown); }
+                    else Go(Phase.CalibNeutral);
+                }
+                else if (phaseT > 4f) { Go(Phase.Countdown); }
+                break;
+
+            case Phase.CalibNeutral:
+                if (phaseT > 2f && !averaging) { joy.BeginAverage(); averaging = true; }
+                if (phaseT >= 5f)
+                {
+                    Vector3 g, w; int n = joy.EndAverage(out g, out w);
+                    if (n < 60 || g.magnitude < 0.5f) { Notice("沒收到感測器資料,再試一次"); Go(Phase.CalibNeutral); break; }
+                    calG0 = g; calBias = w;
+                    joy.BeginIntegral(calBias);
+                    Go(Phase.CalibRight);
+                }
+                break;
+
+            case Phase.CalibRight:
+                if (phaseT > 3.5f && !averaging) { joy.BeginAverage(); averaging = true; }
+                if (phaseT >= 5f)
+                {
+                    Vector3 g, w; joy.EndAverage(out g, out w);
+                    JoyCon.Calib c; float deg;
+                    if (JoyCon.MakeCalib(calG0, g, calBias, joy.Integral, out c, out deg))
+                    {
+                        joy.Calibration = c;
+                        PlayerPrefs.SetString(KEY_CALIB, JsonUtility.ToJson(c)); PlayerPrefs.Save();
+                        Notice("校正完成 ✅(量到 " + Mathf.RoundToInt(deg) + "°),之後不用再校正");
+                        Go(Phase.Countdown);
+                    }
+                    else
+                    {
+                        Notice("只量到 " + Mathf.RoundToInt(deg) + "°,請傾斜多一點再試一次");
+                        joy.BeginIntegral(calBias);
+                        Go(Phase.CalibRight);
+                    }
+                }
+                break;
+
+            case Phase.Countdown:
+                if (phaseT >= 5f) StartRun();
+                break;
+
+            case Phase.Playing:
+                if (kRestart) StartRun();
+                break;
+
+            case Phase.GameOver:
+                if (phaseT >= 5f || kRestart) StartRun();
+                break;
+        }
+    }
+
+    void Go(Phase p) { phase = p; phaseT = 0; averaging = false; }
+    void Notice(string s) { notice = s; noticeT = 4f; }
+
+    void StartRun()
+    {
+        ClearItems();
+        score = 0; coins = 0; lives = 3; playT = 0; invuln = 0;
+        coinLane = 1; coinRun = 0; rowIndex = 0;
+        nextRowZ = pz + 70f;
+        Go(Phase.Playing);
+    }
+
+    void ClearItems()
+    {
+        foreach (var it in items) Destroy(it.go);
+        items.Clear();
+    }
+
+    // ======================== 金幣與炸彈 ========================
+    void SpawnRow()
+    {
+        float z = nextRowZ;
+        if (coinRun <= 0)
+        {
+            coinLane = Mathf.Clamp(coinLane + Random.Range(-1, 2), 0, 2);
+            coinRun = Random.Range(3, 7);
+        }
+        coinRun--;
+        AddItem(false, coinLane, z);
+        float diff = Mathf.InverseLerp(0, 90f, playT);
+        if (rowIndex % 2 == 1 && Random.value < Mathf.Lerp(0.35f, 0.75f, diff))
+        {
+            int a = (coinLane + 1 + Random.Range(0, 2)) % 3;      // 炸彈一定不會放在金幣那一道
+            AddItem(true, a, z);
+            if (Random.value < Mathf.Lerp(0.1f, 0.45f, diff))
+            {
+                int b = 3 - a - coinLane;
+                AddItem(true, b, z);
+            }
+        }
+        rowIndex++;
+        nextRowZ += Mathf.Max(9f, speed * 0.5f);
+    }
+
+    void AddItem(bool bomb, int ln, float z)
+    {
+        var it = new Item { bomb = bomb, z = z };
+        it.x = World.Cx(z) + (ln - 1) * World.LANE;
+        it.go = Instantiate(bomb ? bombProto : coinProto, transform);
+        it.go.transform.position = new Vector3(it.x, World.H(it.x, z) + (bomb ? 0f : 0.95f), z);
+        it.spin = Random.value * 360f;
+        it.go.SetActive(true);
+        items.Add(it);
+    }
+
+    void UpdateItems(float dt)
+    {
+        float px = World.Cx(pz) + laneX;
+        for (int i = items.Count - 1; i >= 0; i--)
+        {
+            var it = items[i];
+            if (it.bomb)
+            {
+                float pulse = 0.8f + 0.5f * Mathf.Abs(Mathf.Sin(Time.time * 9f + it.spin));
+                var sp = it.go.transform.Find("Spark"); if (sp != null) sp.localScale = Vector3.one * 0.16f * pulse;
+            }
+            else
+            {
+                it.spin += 200f * dt;
+                it.go.transform.rotation = Quaternion.Euler(0, it.spin, 0);
+            }
+            bool hit = phase == Phase.Playing && Mathf.Abs(it.z - pz) < 1.0f && Mathf.Abs(it.x - px) < 1.1f;
+            if (hit && !it.bomb)
+            {
+                coins++; score += 10;
+                coinFx.transform.position = it.go.transform.position; coinFx.Emit(14);
+                audioSrc.PlayOneShot(coinClip, 0.7f);
+            }
+            else if (hit && it.bomb)
+            {
+                if (invuln > 0) hit = false;
+                else
+                {
+                    lives--; invuln = 1.5f; shake = 0.5f; speed *= 0.55f;
+                    boomFx.transform.position = it.go.transform.position + Vector3.up * 0.5f; boomFx.Emit(55);
+                    audioSrc.PlayOneShot(boomClip, 0.9f);
+                    if (lives <= 0)
+                    {
+                        if (score > best) { best = score; PlayerPrefs.SetInt(KEY_BEST, best); PlayerPrefs.Save(); }
+                        Go(Phase.GameOver);
+                    }
+                }
+            }
+            if (hit || it.z < pz - 8f) { Destroy(it.go); items.RemoveAt(i); }
+        }
+    }
+
+    // ======================== 擺放角色與鏡頭 ========================
+    void PlaceAll(float dt)
+    {
+        float px = World.Cx(pz) + laneX;
+        float py = World.H(px, pz);
+        Vector3 pos = new Vector3(px, py, pz);
+        float ax = World.Cx(pz + 1.5f) + laneX;
+        Vector3 fwd = new Vector3(ax - px + laneVel * 0.04f, World.H(ax, pz + 1.5f) - py, 1.5f).normalized;
+        player.position = pos;
+        player.rotation = Quaternion.LookRotation(fwd, Vector3.up);
+        float lean = Mathf.Clamp(-laneVel * 2.6f, -32f, 32f);
+        body.localRotation = Quaternion.Slerp(body.localRotation, Quaternion.Euler(0, 0, lean), 1f - Mathf.Exp(-14f * dt));
+
+        bool visible = !(invuln > 0 && Mathf.Repeat(Time.time * 10f, 1f) < 0.45f);
+        foreach (var r in playerRenderers) r.enabled = visible;
+
+        var em = sprayFx.emission;
+        em.rateOverTime = speed * 2.2f + Mathf.Abs(laneVel) * 14f;
+
+        // 鏡頭:在後上方,沿著雪道看向前方
+        float cz = pz - 8.2f, cx = World.Cx(cz) + laneX * 0.5f;
+        Vector3 cpos = new Vector3(cx, World.H(World.Cx(cz), cz) + 4.1f, cz);
+        float lz = pz + 13f;
+        Vector3 look = new Vector3(World.Cx(lz) + laneX * 0.35f, World.Base(lz) + 1.1f, lz);
+        if (shake > 0)
+        {
+            shake -= dt;
+            cpos += new Vector3(Mathf.PerlinNoise(Time.time * 40f, 0) - 0.5f, Mathf.PerlinNoise(0, Time.time * 40f) - 0.5f, 0) * shake * 1.4f;
+        }
+        cam.transform.position = cpos;
+        cam.transform.rotation = Quaternion.LookRotation(look - cpos, Vector3.up) * Quaternion.Euler(0, 0, -lean * 0.12f);
+        cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, 58f + speed * 0.42f, 1f - Mathf.Exp(-3f * dt));
+
+        snowFx.transform.position = pos + new Vector3(0, 13f, 45f);
+    }
+
+    // ======================== 鍵盤(備用) ========================
+    static void ReadKeys(out bool left, out bool right, out bool restart, out bool recal)
+    {
+        left = right = restart = recal = false;
+#if ENABLE_LEGACY_INPUT_MANAGER
+        left = Input.GetKey(KeyCode.LeftArrow) || Input.GetKey(KeyCode.A);
+        right = Input.GetKey(KeyCode.RightArrow) || Input.GetKey(KeyCode.D);
+        restart = Input.GetKeyDown(KeyCode.R);
+        recal = Input.GetKeyDown(KeyCode.C);
+#elif ENABLE_INPUT_SYSTEM
+        var k = UnityEngine.InputSystem.Keyboard.current;
+        if (k == null) return;
+        left = k.leftArrowKey.isPressed || k.aKey.isPressed;
+        right = k.rightArrowKey.isPressed || k.dKey.isPressed;
+        restart = k.rKey.wasPressedThisFrame;
+        recal = k.cKey.wasPressedThisFrame;
+#endif
+    }
+
+    // ======================== 畫面文字 ========================
+    void InitGui()
+    {
+        if (big != null) return;
+        font = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft JhengHei UI", "Microsoft JhengHei", "PingFang TC", "Noto Sans CJK TC", "Arial" }, 32);
+        big = new GUIStyle(GUI.skin.label) { font = font, fontSize = 64, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, wordWrap = true };
+        mid = new GUIStyle(big) { fontSize = 30 };
+        small = new GUIStyle(big) { fontSize = 20, fontStyle = FontStyle.Normal, alignment = TextAnchor.MiddleLeft };
+    }
+
+    void Text(Rect r, string s, GUIStyle st, Color c)
+    {
+        st.normal.textColor = new Color(0, 0.1f, 0.25f, 0.75f);
+        GUI.Label(new Rect(r.x + 2, r.y + 2, r.width, r.height), s, st);
+        st.normal.textColor = c;
+        GUI.Label(r, s, st);
+    }
+
+    void OnGUI()
+    {
+        InitGui();
+        float k = Screen.height / 720f, W = Screen.width / k;
+        GUI.matrix = Matrix4x4.Scale(new Vector3(k, k, 1));
+        Color white = Color.white, gold = new Color(1f, 0.86f, 0.3f);
+
+        // 左上:分數
+        small.alignment = TextAnchor.MiddleLeft;
+        mid.alignment = TextAnchor.MiddleLeft;
+        Text(new Rect(24, 14, 400, 40), "分數 " + score, mid, white);
+        Text(new Rect(24, 52, 400, 30), "金幣 " + coins + "   最高 " + best, small, gold);
+        // 右上:生命
+        mid.alignment = TextAnchor.MiddleRight;
+        string hearts = ""; for (int i = 0; i < 3; i++) hearts += i < lives ? "♥ " : "♡ ";
+        Text(new Rect(W - 324, 14, 300, 40), hearts, mid, new Color(1f, 0.35f, 0.4f));
+        small.alignment = TextAnchor.MiddleRight;
+        Text(new Rect(W - 324, 52, 300, 30), Mathf.RoundToInt(speed * 3.6f) + " km/h", small, white);
+
+        // 左下:Joy-Con 狀態與靈敏度
+        small.alignment = TextAnchor.MiddleLeft;
+        Text(new Rect(24, 720 - 96, 700, 28), JoyText(), small, white);
+        Text(new Rect(24, 720 - 64, 330, 28), "換道角度 " + sens.ToString("0") + "°(越左越靈敏)", small, white);
+        float ns = Mathf.Round(GUI.HorizontalSlider(new Rect(24, 720 - 32, 300, 20), sens, 2f, 20f));
+        if (ns != sens) { sens = ns; PlayerPrefs.SetFloat(KEY_SENS, sens); PlayerPrefs.Save(); }
+
+        // 下方中央:傾斜指示
+        if (usingJoy)
+        {
+            float cx = W * 0.5f, y = 720 - 34, half = 170, range = Mathf.Max(sens * 3f, 15f);
+            GUI.color = new Color(0, 0.1f, 0.25f, 0.45f); GUI.DrawTexture(new Rect(cx - half, y, half * 2, 10), Texture2D.whiteTexture);
+            GUI.color = new Color(1, 1, 1, 0.9f);
+            float th = sens / range * half;
+            GUI.DrawTexture(new Rect(cx - th - 1, y - 4, 2, 18), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(cx + th - 1, y - 4, 2, 18), Texture2D.whiteTexture);
+            GUI.color = gold;
+            float mx = Mathf.Clamp(tilt / range, -1, 1) * half;
+            GUI.DrawTexture(new Rect(cx + mx - 7, y - 6, 14, 22), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+        }
+
+        // 中央:提示
+        big.alignment = TextAnchor.MiddleCenter; mid.alignment = TextAnchor.MiddleCenter;
+        Rect top = new Rect(W * 0.5f - 500, 150, 1000, 60), main = new Rect(W * 0.5f - 500, 215, 1000, 110), sub = new Rect(W * 0.5f - 500, 330, 1000, 50);
+        int left5 = Mathf.Clamp(Mathf.CeilToInt(5f - phaseT), 1, 5);
+        switch (phase)
+        {
+            case Phase.Boot:
+                Text(top, "正在尋找 Joy-Con…", mid, white);
+                break;
+            case Phase.CalibNeutral:
+                Text(top, "校正 1/2:保持「回正」不動", mid, white);
+                Text(main, left5.ToString(), big, gold);
+                break;
+            case Phase.CalibRight:
+                Text(top, "校正 2/2:往「右」傾斜後停住", mid, white);
+                Text(main, left5.ToString(), big, gold);
+                Text(sub, "不用傾到最大,平常玩的角度就好", small2(), white);
+                break;
+            case Phase.Countdown:
+                Text(top, usingJoy ? "傾斜 Joy-Con 換道" : "沒有 Joy-Con:用鍵盤 ← → 換道", mid, white);
+                Text(main, left5.ToString(), big, gold);
+                break;
+            case Phase.GameOver:
+                Text(top, "遊戲結束", big, white);
+                Text(main, "分數 " + score + "   最高 " + best, mid, gold);
+                Text(sub, left5 + " 秒後重新開始", mid, white);
+                break;
+        }
+        if (noticeT > 0) Text(new Rect(W * 0.5f - 500, 92, 1000, 44), notice, mid, new Color(0.7f, 1f, 0.75f));
+    }
+
+    GUIStyle small2() { small.alignment = TextAnchor.MiddleCenter; return small; }
+
+    string JoyText()
+    {
+        switch (joy.state)
+        {
+            case JoyCon.State.NoDll: return "Joy-Con:找不到 hidapi.dll(可用鍵盤 ← →)";
+            case JoyCon.State.Searching: return "Joy-Con:搜尋中…(請先在 Windows 藍牙配對,並關閉 Steam 和瀏覽器的遊戲分頁)";
+            case JoyCon.State.Opened: return "Joy-Con:已找到,等待感測器資料…";
+            default:
+                string b = joy.battery >= 0 ? "  電量 " + Mathf.Clamp(joy.battery * 25, 0, 100) + "%" : "";
+                return "Joy-Con (" + (joy.isRight ? "R" : "L") + ") 已連線" + b + "   按 C 重新校正";
+        }
+    }
+}
