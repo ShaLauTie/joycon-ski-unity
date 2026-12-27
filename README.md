@@ -22,6 +22,11 @@
 - 左下角滑桿調換道角度(2~20 度,預設 5 度,越左越靈敏)。
 - 沒有 Joy-Con 也能玩:鍵盤 ← → 換道,R 重新開始。
 
+【單板模式】
+- 左下角按「單板 Snowboard」或鍵盤 M 切換;站姿按旁邊的按鈕或鍵盤 G(Regular 左腳在前 / Goofy 右腳在前)。
+- 單板用前後傾換道:Regular 前傾(Toe side)往右、後傾(Heel side)往左;Goofy 相反。
+- 單板的校正和雙板分開存,第一次進單板模式會校正一次(站直不動 → 往腳尖方向前傾)。
+
 【檔案】
 Assets\SkiGame\Scripts\SkiGame.cs   遊戲流程、角色、金幣炸彈、畫面文字
 Assets\SkiGame\Scripts\World.cs     雪山地形、樹、岩石、小屋、旗門、遠山、天空

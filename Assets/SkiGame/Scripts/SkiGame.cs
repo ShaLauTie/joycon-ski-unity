@@ -19,7 +19,10 @@ public class SkiGame : MonoBehaviour
 
     enum Phase { Boot, CalibNeutral, CalibRight, Countdown, Playing, GameOver }
     const float START_SPEED = 16f, MAX_SPEED = 34f, CRUISE = 11f;
-    const string KEY_CALIB = "ski_calib_v1", KEY_SENS = "ski_sens", KEY_BEST = "ski_best";
+    const string KEY_SENS = "ski_sens", KEY_BEST = "ski_best", KEY_MODE = "ski_mode", KEY_STANCE = "ski_stance";
+    bool board, goofy;                 // 單板模式、右腳在前
+    string CalibKey { get { return board ? "ski_calib_board_v1" : "ski_calib_v1"; } }
+    Transform boardBody, rider; TrailRenderer[] trails = new TrailRenderer[2];
 
     class Item { public GameObject go; public bool bomb; public float x, z, spin; }
 
@@ -48,7 +51,7 @@ public class SkiGame : MonoBehaviour
     float tilt;               // 目前傾斜角(度),往右為正
     bool usingJoy;
 
-    Font font; GUIStyle big, mid, small, shadow;
+    Font font; GUIStyle big, mid, small, btn;
 
     // ======================== 啟動 ========================
     void Awake()
@@ -66,14 +69,42 @@ public class SkiGame : MonoBehaviour
         world.Update(new Vector3(0, World.Base(0), 0), true);
 
         joy = new JoyCon();
-        var saved = PlayerPrefs.GetString(KEY_CALIB, "");
-        if (saved.Length > 0)
-        {
-            try { var c = JsonUtility.FromJson<JoyCon.Calib>(saved); if (c.valid) joy.Calibration = c; }
-            catch (System.Exception) { }
-        }
+        board = PlayerPrefs.GetInt(KEY_MODE, 0) == 1; goofy = PlayerPrefs.GetInt(KEY_STANCE, 0) == 1;
+        ApplyMode();
         joy.Start();
         PlaceAll(0f);
+    }
+
+    /// <summary>雙板 / 單板。單板的校正另外存,因為傾斜方向不同(前後 vs 左右)。</summary>
+    void ApplyMode()
+    {
+        body.gameObject.SetActive(!board); boardBody.gameObject.SetActive(board);
+        rider.localRotation = Quaternion.Euler(0, goofy ? -90 : 90, 0);
+        rider.localScale = new Vector3(goofy ? -1 : 1, 1, 1);
+        var c = new JoyCon.Calib();
+        var saved = PlayerPrefs.GetString(CalibKey, "");
+        if (saved.Length > 0) { try { c = JsonUtility.FromJson<JoyCon.Calib>(saved); } catch (System.Exception) { c = new JoyCon.Calib(); } }
+        joy.Calibration = c;
+        for (int i = 0; i < 2; i++)
+        {
+            float off = board ? 0.05f : 0.17f;
+            trails[i].transform.localPosition = new Vector3((i == 0 ? -1 : 1) * off, 0.04f, -0.7f);
+            trails[i].startWidth = trails[i].endWidth = board ? 0.18f : 0.13f;
+            trails[i].Clear();
+        }
+    }
+
+    void SetMode(bool toBoard)
+    {
+        if (toBoard == board) return;
+        board = toBoard; PlayerPrefs.SetInt(KEY_MODE, board ? 1 : 0); PlayerPrefs.Save();
+        ApplyMode(); ClearItems(); Go(Phase.Boot); phaseT = 3f;
+    }
+
+    void SetStance(bool toGoofy)
+    {
+        goofy = toGoofy; PlayerPrefs.SetInt(KEY_STANCE, goofy ? 1 : 0); PlayerPrefs.Save();
+        ApplyMode();
     }
 
     void OnDestroy() { if (joy != null) joy.Stop(); }
@@ -133,7 +164,8 @@ public class SkiGame : MonoBehaviour
         Part(PrimitiveType.Cube, body, new Vector3(0, 1.15f, -0.13f), new Vector3(0.30f, 0.36f, 0.16f), new Vector3(24, 0, 0), dark);
         Part(PrimitiveType.Sphere, body, new Vector3(0, 1.56f, 0.24f), new Vector3(0.29f, 0.29f, 0.29f), Vector3.zero, helmet);
         Part(PrimitiveType.Cube, body, new Vector3(0, 1.56f, 0.36f), new Vector3(0.24f, 0.08f, 0.08f), Vector3.zero, dark);
-        playerRenderers = player.GetComponentsInChildren<Renderer>();
+        BuildBoarder(dark, glove);
+        playerRenderers = player.GetComponentsInChildren<Renderer>(true);
 
         // 雪板在雪上留下的痕跡
         var trailMat = Mats.Unlit(Color.white);
@@ -152,7 +184,34 @@ public class SkiGame : MonoBehaviour
                       new[] { new GradientAlphaKey(0.75f, 0), new GradientAlphaKey(0f, 1) });
             tr.colorGradient = g;
             tr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            trails[s < 0 ? 0 : 1] = tr;
         }
+    }
+
+    /// <summary>單板滑雪者:橫站在板上。rider 本身面向 +z、左腳在 -x;轉 90 度後前腳朝前進方向。</summary>
+    void BuildBoarder(Material dark, Material glove)
+    {
+        boardBody = new GameObject("BoardBody").transform;
+        boardBody.SetParent(player, false);
+        rider = new GameObject("Rider").transform;
+        rider.SetParent(boardBody, false);
+        var jacket = Mats.Lit(new Color(0.09f, 0.64f, 0.42f), 0.35f);
+        var pants = Mats.Lit(new Color(0.17f, 0.18f, 0.23f), 0.25f);
+        var helmet = Mats.Lit(new Color(0.95f, 0.42f, 0.11f), 0.6f);
+        var deck = Mats.Lit(new Color(0.84f, 0.12f, 0.41f), 0.6f);
+        Part(PrimitiveType.Cube, rider, new Vector3(0, 0.03f, 0), new Vector3(1.25f, 0.035f, 0.29f), Vector3.zero, deck);
+        for (int s = -1; s <= 1; s += 2)
+        {
+            Part(PrimitiveType.Cylinder, rider, new Vector3(s * 0.625f, 0.03f, 0), new Vector3(0.29f, 0.0175f, 0.29f), Vector3.zero, deck);
+            Part(PrimitiveType.Cube, rider, new Vector3(s * 0.27f, 0.14f, 0.01f), new Vector3(0.17f, 0.19f, 0.31f), Vector3.zero, dark);
+            Part(PrimitiveType.Capsule, rider, new Vector3(s * 0.27f, 0.40f, 0.04f), new Vector3(0.18f, 0.20f, 0.18f), new Vector3(20, 0, 0), pants);
+            Part(PrimitiveType.Capsule, rider, new Vector3(s * 0.22f, 0.72f, 0.02f), new Vector3(0.20f, 0.20f, 0.20f), new Vector3(-22, 0, -s * 10), pants);
+            Part(PrimitiveType.Capsule, rider, new Vector3(s * 0.40f, 1.16f, 0.06f), new Vector3(0.13f, 0.24f, 0.13f), new Vector3(10, 0, -s * 62), jacket);
+            Part(PrimitiveType.Sphere, rider, new Vector3(s * 0.62f, 1.04f, 0.10f), new Vector3(0.14f, 0.14f, 0.14f), Vector3.zero, glove);
+        }
+        Part(PrimitiveType.Capsule, rider, new Vector3(0, 1.12f, 0.06f), new Vector3(0.44f, 0.33f, 0.32f), new Vector3(14, 0, 0), jacket);
+        Part(PrimitiveType.Sphere, rider, new Vector3(-0.03f, 1.60f, 0.14f), new Vector3(0.29f, 0.29f, 0.29f), Vector3.zero, helmet);
+        Part(PrimitiveType.Cube, rider, new Vector3(-0.13f, 1.60f, 0.20f), new Vector3(0.10f, 0.08f, 0.22f), new Vector3(0, -28, 0), dark);   // 護目鏡朝前腳方向
     }
 
     ParticleSystem MakeFx(string name, Transform parent, Material mat, bool loop)
@@ -294,11 +353,14 @@ public class SkiGame : MonoBehaviour
         phaseT += dt; if (noticeT > 0) noticeT -= dt;
 
         bool kl, kr, kRestart, kRecal;
-        ReadKeys(out kl, out kr, out kRestart, out kRecal);
+        bool kMode, kStance;
+        ReadKeys(out kl, out kr, out kRestart, out kRecal, out kMode, out kStance);
+        if (kMode) SetMode(!board);
+        if (kStance && board) SetStance(!goofy);
 
         var calib = joy.Calibration;
         usingJoy = joy.Streaming && calib.valid;
-        tilt = usingJoy ? joy.Angle : 0f;
+        tilt = usingJoy ? joy.Angle * (board && goofy ? -1f : 1f) : 0f;
 
         UpdatePhase(calib, kRestart, kRecal);
 
@@ -375,7 +437,7 @@ public class SkiGame : MonoBehaviour
                     if (JoyCon.MakeCalib(calG0, g, calBias, joy.Integral, out c, out deg))
                     {
                         joy.Calibration = c;
-                        PlayerPrefs.SetString(KEY_CALIB, JsonUtility.ToJson(c)); PlayerPrefs.Save();
+                        PlayerPrefs.SetString(CalibKey, JsonUtility.ToJson(c)); PlayerPrefs.Save();
                         Notice("校正完成 ✅(量到 " + Mathf.RoundToInt(deg) + "°),之後不用再校正");
                         Go(Phase.Countdown);
                     }
@@ -511,6 +573,7 @@ public class SkiGame : MonoBehaviour
         player.rotation = Quaternion.LookRotation(fwd, Vector3.up);
         float lean = Mathf.Clamp(-laneVel * 2.6f, -32f, 32f);
         body.localRotation = Quaternion.Slerp(body.localRotation, Quaternion.Euler(0, 0, lean), 1f - Mathf.Exp(-14f * dt));
+        boardBody.localRotation = body.localRotation;
 
         bool visible = !(invuln > 0 && Mathf.Repeat(Time.time * 10f, 1f) < 0.45f);
         foreach (var r in playerRenderers) r.enabled = visible;
@@ -536,14 +599,16 @@ public class SkiGame : MonoBehaviour
     }
 
     // ======================== 鍵盤(備用) ========================
-    static void ReadKeys(out bool left, out bool right, out bool restart, out bool recal)
+    static void ReadKeys(out bool left, out bool right, out bool restart, out bool recal, out bool mode, out bool stance)
     {
-        left = right = restart = recal = false;
+        left = right = restart = recal = mode = stance = false;
 #if ENABLE_LEGACY_INPUT_MANAGER
         left = Input.GetKey(KeyCode.LeftArrow) || Input.GetKey(KeyCode.A);
         right = Input.GetKey(KeyCode.RightArrow) || Input.GetKey(KeyCode.D);
         restart = Input.GetKeyDown(KeyCode.R);
         recal = Input.GetKeyDown(KeyCode.C);
+        mode = Input.GetKeyDown(KeyCode.M);
+        stance = Input.GetKeyDown(KeyCode.G);
 #elif ENABLE_INPUT_SYSTEM
         var k = UnityEngine.InputSystem.Keyboard.current;
         if (k == null) return;
@@ -551,6 +616,8 @@ public class SkiGame : MonoBehaviour
         right = k.rightArrowKey.isPressed || k.dKey.isPressed;
         restart = k.rKey.wasPressedThisFrame;
         recal = k.cKey.wasPressedThisFrame;
+        mode = k.mKey.wasPressedThisFrame;
+        stance = k.gKey.wasPressedThisFrame;
 #endif
     }
 
@@ -591,6 +658,15 @@ public class SkiGame : MonoBehaviour
         small.alignment = TextAnchor.MiddleRight;
         Text(new Rect(W - 324, 52, 300, 30), Mathf.RoundToInt(speed * 3.6f) + " km/h", small, white);
 
+        // 左下:模式切換(滑鼠點,或鍵盤 M / G)
+        if (btn == null) btn = new GUIStyle(GUI.skin.button) { font = font, fontSize = 18 };
+        GUI.color = board ? new Color(1, 1, 1, 0.7f) : Color.white;
+        if (GUI.Button(new Rect(24, 720 - 140, 120, 34), "雙板 Ski", btn)) SetMode(false);
+        GUI.color = board ? Color.white : new Color(1, 1, 1, 0.7f);
+        if (GUI.Button(new Rect(150, 720 - 140, 170, 34), "單板 Snowboard", btn)) SetMode(true);
+        GUI.color = Color.white;
+        if (board && GUI.Button(new Rect(326, 720 - 140, 220, 34), goofy ? "Goofy(右腳在前)" : "Regular(左腳在前)", btn)) SetStance(!goofy);
+
         // 左下:Joy-Con 狀態與靈敏度
         small.alignment = TextAnchor.MiddleLeft;
         Text(new Rect(24, 720 - 96, 700, 28), JoyText(), small, white);
@@ -623,16 +699,16 @@ public class SkiGame : MonoBehaviour
                 Text(top, "正在尋找 Joy-Con…", mid, white);
                 break;
             case Phase.CalibNeutral:
-                Text(top, "校正 1/2:保持「回正」不動", mid, white);
+                Text(top, board ? "校正 1/2:站直不動" : "校正 1/2:保持「回正」不動", mid, white);
                 Text(main, left5.ToString(), big, gold);
                 break;
             case Phase.CalibRight:
-                Text(top, "校正 2/2:往「右」傾斜後停住", mid, white);
+                Text(top, board ? "校正 2/2:往「腳尖」方向前傾(toe side)後停住" : "校正 2/2:往「右」傾斜後停住", mid, white);
                 Text(main, left5.ToString(), big, gold);
                 Text(sub, "不用傾到最大,平常玩的角度就好", small2(), white);
                 break;
             case Phase.Countdown:
-                Text(top, usingJoy ? "傾斜 Joy-Con 換道" : "沒有 Joy-Con:用鍵盤 ← → 換道", mid, white);
+                Text(top, !usingJoy ? "沒有 Joy-Con:用鍵盤 ← → 換道" : !board ? "傾斜 Joy-Con 換道" : !goofy ? "前傾 Toe side → 右道   後傾 Heel side → 左道" : "前傾 Toe side → 左道   後傾 Heel side → 右道", mid, white);
                 Text(main, left5.ToString(), big, gold);
                 break;
             case Phase.GameOver:
