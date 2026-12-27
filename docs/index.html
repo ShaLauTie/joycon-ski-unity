@@ -18,8 +18,8 @@
   #kmh { font-size: 19px; }
   #bl { left: 24px; bottom: 16px; font-size: 17px; pointer-events: auto; max-width: 46vw; }
   #bl input { width: 300px; display: block; margin-top: 4px; }
-  #modes { margin-bottom: 8px; }
-  #modes button { font: inherit; padding: 6px 14px; margin-right: 6px; border: 0; border-radius: 8px; background: rgba(0, 30, 70, .55); color: #fff; cursor: pointer; }
+  #modes, #modes2 { margin-bottom: 8px; }
+  #modes button, #modes2 button { font: inherit; padding: 6px 14px; margin-right: 6px; border: 0; border-radius: 8px; background: rgba(0, 30, 70, .55); color: #fff; cursor: pointer; }
   #modes button.on { background: #fff; color: #12305a; font-weight: 700; }
   #connect { font: inherit; font-weight: 700; margin-bottom: 8px; padding: 8px 16px; border: 0; border-radius: 8px; background: #ffd23c; color: #12305a; cursor: pointer; }
   #center { left: 0; right: 0; top: 13vh; text-align: center; }
@@ -40,6 +40,7 @@
 <div class="hud" id="tilt" hidden><i id="thL"></i><i id="thR"></i><b id="mark"></b></div>
 <div class="hud" id="bl">
   <div id="modes"><button id="mSki">雙板 Ski</button><button id="mBoard">單板 Snowboard</button><button id="mStance"></button><button id="mSound"></button></div>
+  <div id="modes2"><button id="mZero">回正歸零(5 秒)</button><button id="mRecal">完整重新校正</button></div>
   <button id="connect" hidden>連線 Joy-Con</button>
   <div id="status"></div>
   <label><span id="sensLabel"></span><input id="sens" type="range" min="2" max="20" step="1"></label>
@@ -739,7 +740,7 @@ try { const c = JSON.parse(localStorage.getItem(KEY_CALIB)); if (c && c.axis && 
 
 // ============================================================ 遊戲狀態
 const START_SPEED = 16, MAX_SPEED = 34, CRUISE = 11;
-let phase = 'boot', phaseT = 0, averaging = false, calG0 = null, calBias = null;
+let phase = 'boot', phaseT = 0, averaging = false, calG0 = null, calBias = null, zeroOnly = false;
 let notice = '', noticeT = 0;
 let ps = 0, laneX = 0, laneVel = 0, speed = CRUISE, lane = 1, lean = 0;
 let score = 0, coins = 0, lives = 3, best = +(localStorage.getItem(KEY_BEST) || 0), invuln = 0, shake = 0, playT = 0;
@@ -752,7 +753,8 @@ function setNotice(s) { notice = s; noticeT = 4; }
 addEventListener('keydown', e => {
   keys[e.code] = true;
   if (e.code === 'KeyR' && (phase === 'playing' || phase === 'over')) startRun();
-  if (e.code === 'KeyC' && joy.streaming) { clearItems(); go('calibNeutral'); }
+  if (e.code === 'KeyC') recalibrate(false);
+  if (e.code === 'KeyZ') recalibrate(true);
   if (e.code === 'KeyM') setMode(mode === 'ski' ? 'board' : 'ski');
   if (e.code === 'KeyG' && mode === 'board') setStance(stance === 'regular' ? 'goofy' : 'regular');
 });
@@ -773,6 +775,11 @@ addEventListener('keyup', e => { keys[e.code] = false; });
 const sensEl = document.getElementById('sens'); sensEl.value = sens;
 sensEl.oninput = () => { sens = +sensEl.value; localStorage.setItem(KEY_SENS, sens); };
 
+// 重新校正。zero = true 只重抓「回正」的姿勢(Joy-Con 一開始放歪時用),傾斜方向沿用上次的
+function recalibrate(zero) {
+  if (!joy.streaming) { setNotice('Joy-Con 還沒連線,無法校正'); return; }
+  zeroOnly = zero && !!joy.calib; clearItems(); go('calibNeutral');
+}
 function clearItems() { for (const it of items) scene.remove(it.obj); items.length = 0; }
 // ---- 連擊、道具、跳台、關卡 ----
 const AIR_DUR = 1.15, AIR_H = 2.8, GATE = 320;
@@ -889,6 +896,10 @@ function updatePhase() {
       if (phaseT >= 5) {
         const a = joy.endAverage();
         if (a.n < 60 || v3.len(a.acc) < 0.5) { setNotice('沒收到感測器資料,再試一次'); go('calibNeutral'); break; }
+        if (zeroOnly && joy.calib) {
+          const c = { ...joy.calib, g0: a.acc, bias: a.gyro };
+          joy.setCalib(c); localStorage.setItem(calibKey(), JSON.stringify(c)); zeroOnly = false; setNotice('已把現在的姿勢設為回正 ✅'); go('countdown'); break;
+        }
         calG0 = a.acc; calBias = a.gyro; joy.beginIntegral(calBias); go('calibRight');
       }
       break;
@@ -951,7 +962,7 @@ function hud() {
   if (!navigator.hid) st = 'Joy-Con:這個瀏覽器不支援,請用 Edge 或 Chrome(可用鍵盤 ← →)';
   else if (!joy.dev) st = 'Joy-Con:尚未連線。第一次請按上面的按鈕選擇 Joy-Con,之後會自動連線';
   else if (!joy.streaming) st = 'Joy-Con:已找到,等待感測器資料…';
-  else st = `Joy-Con (${joy.side}) 已連線` + (joy.battery >= 0 ? `  電量 ${clamp(joy.battery * 25, 0, 100)}%` : '') + '   按 C 重新校正';
+  else st = `Joy-Con (${joy.side}) 已連線` + (joy.battery >= 0 ? `  電量 ${clamp(joy.battery * 25, 0, 100)}%` : '') + '   覺得歪了就按「回正歸零」';
   $('status').textContent = st + (soundOn() || muted ? '' : '   🔇 點一下畫面或按任意鍵開啟聲音');
   $('mSound').textContent = muted ? '🔇 聲音關' : '🔊 聲音開';
   $('notice').textContent = noticeT > 0 ? notice : '';
@@ -959,7 +970,7 @@ function hud() {
   if ((phase === 'countdown' || phase === 'calibNeutral' || phase === 'calibRight') && n !== lastBeep) { lastBeep = n; sfxTone([n === 1 ? 880 : 587], 0.1, 0.14, 'sine'); }   // 倒數嗶聲
   const board = mode === 'board', toeRight = stance === 'regular';
   if (phase === 'boot') title = '正在尋找 Joy-Con…';
-  else if (phase === 'calibNeutral') { title = board ? '校正 1/2:站直不動' : '校正 1/2:保持「回正」不動'; count = n; }
+  else if (phase === 'calibNeutral') { title = zeroOnly ? '回正歸零:保持你要的「回正」姿勢不動' : board ? '校正 1/2:站直不動' : '校正 1/2:保持「回正」不動'; count = n; }
   else if (phase === 'calibRight') { title = board ? '校正 2/2:往「腳尖」方向前傾(toe side)後停住' : '校正 2/2:往「右」傾斜後停住'; count = n; hint = '不用傾到最大,平常玩的角度就好'; }
   else if (phase === 'countdown') { title = !usingJoy ? '沒有 Joy-Con:用鍵盤 ← → 換道' : !board ? '傾斜 Joy-Con 換道' : toeRight ? '前傾 Toe side → 右道   後傾 Heel side → 左道' : '前傾 Toe side → 左道   後傾 Heel side → 右道'; count = n; }
   else if (phase === 'over') { title = '遊戲結束'; count = score + ' 分'; hint = `最高 ${best}   ${n} 秒後重新開始`; }
@@ -972,6 +983,7 @@ $('mSki').onclick = () => setMode('ski'); $('mBoard').onclick = () => setMode('b
 applyMode();
 let lastBeep = 0;
 $('mSound').onclick = () => setMuted(!muted);
+$('mZero').onclick = () => recalibrate(true); $('mRecal').onclick = () => recalibrate(false);
 let last = performance.now();
 function frame(now) {
   const dt = Math.min((now - last) / 1000, 0.05); last = now;
@@ -1012,7 +1024,7 @@ updateWorld(0, true);
 requestAnimationFrame(frame);
 
 // 測試用
-window.__ski = { joy, makeCalib, setMode, setStance, give: (t, ln = 1, d = 14) => addItem(t, ln, ps + d), get audio() { return { state: actx && actx.state, carve: carveGain && carveGain.gain.value, wind: windGain && windGain.gain.value, music: musicBus && musicBus.gain.value, musicStep, muted }; }, get state() { return { phase, ps, lane, laneX, score, coins, lives, speed, tilt, combo, mult: mult(), magnetT, shield, air, jumps, stage, items: items.length, chunks: chunks.size }; }, set: o => { if (o.ps != null) ps = o.ps; if (o.playT != null) playT = o.playT; } };
+window.__ski = { joy, makeCalib, recalibrate, setMode, setStance, give: (t, ln = 1, d = 14) => addItem(t, ln, ps + d), get audio() { return { state: actx && actx.state, carve: carveGain && carveGain.gain.value, wind: windGain && windGain.gain.value, music: musicBus && musicBus.gain.value, musicStep, muted }; }, get state() { return { phase, ps, lane, laneX, score, coins, lives, speed, tilt, combo, mult: mult(), magnetT, shield, air, jumps, stage, items: items.length, chunks: chunks.size }; }, set: o => { if (o.ps != null) ps = o.ps; if (o.playT != null) playT = o.playT; } };
 </script>
 </body>
 </html>

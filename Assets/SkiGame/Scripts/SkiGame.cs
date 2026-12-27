@@ -38,7 +38,7 @@ public class SkiGame : MonoBehaviour
     GameObject coinProto, bombProto, gemProto, heartProto, magnetProto, shieldProto, bubble;
     Material[] rampMats;
     Rig skiRig, boardRig;
-    AudioSource coinSrc, carveSrc, windSrc, musicSrc; AudioClip beepClip, goClip, overClip, landClip, startClip; bool muted; int lastBeep;
+    AudioSource coinSrc, carveSrc, windSrc, musicSrc; AudioClip beepClip, goClip, overClip, landClip, startClip; bool muted; int lastBeep; bool zeroOnly; int wantRecal;   // wantRecal: 1 完整校正、2 只重抓回正
     int combo, stage, jumps; float boostT, comboT, magnetT, air, airT = -1f, distAcc, nextGate, leanCur; bool shield;
     int Mult { get { return 1 + Mathf.Min(4, combo / 5); } }
     readonly List<Item> items = new List<Item>();
@@ -524,7 +524,15 @@ public class SkiGame : MonoBehaviour
 
     void UpdatePhase(JoyCon.Calib calib, bool kRestart, bool kRecal)
     {
-        if (kRecal && joy.Streaming) { Go(Phase.CalibNeutral); ClearItems(); }
+        if (kRecal) wantRecal = 1;
+        if (ZeroKey()) wantRecal = 2;
+        if (wantRecal != 0)
+        {
+            // 重新校正。只重抓「回正」是給 Joy-Con 一開始放歪時用的,傾斜方向沿用上次的
+            if (!joy.Streaming) Notice("Joy-Con 還沒連線,無法校正");
+            else { zeroOnly = wantRecal == 2 && calib.valid; Go(Phase.CalibNeutral); ClearItems(); }
+            wantRecal = 0;
+        }
         // 遊戲途中才連上、而且還沒校正過:先校正
         if ((phase == Phase.Countdown || phase == Phase.Playing) && joy.Streaming && !calib.valid) { Go(Phase.CalibNeutral); ClearItems(); }
         // 校正途中斷線:回到等待
@@ -547,6 +555,12 @@ public class SkiGame : MonoBehaviour
                 {
                     Vector3 g, w; int n = joy.EndAverage(out g, out w);
                     if (n < 60 || g.magnitude < 0.5f) { Notice("沒收到感測器資料,再試一次"); Go(Phase.CalibNeutral); break; }
+                    if (zeroOnly && calib.valid)
+                    {
+                        calib.g0 = g; calib.bias = w; joy.Calibration = calib;
+                        PlayerPrefs.SetString(CalibKey, JsonUtility.ToJson(calib)); PlayerPrefs.Save();
+                        zeroOnly = false; Notice("已把現在的姿勢設為回正 ✅"); Go(Phase.Countdown); break;
+                    }
                     calG0 = g; calBias = w;
                     joy.BeginIntegral(calBias);
                     Go(Phase.CalibRight);
@@ -829,6 +843,18 @@ public class SkiGame : MonoBehaviour
     }
 
     // ======================== 鍵盤(備用) ========================
+    static bool ZeroKey()
+    {
+#if ENABLE_LEGACY_INPUT_MANAGER
+        return Input.GetKeyDown(KeyCode.Z);
+#elif ENABLE_INPUT_SYSTEM
+        var k = UnityEngine.InputSystem.Keyboard.current;
+        return k != null && k.zKey.wasPressedThisFrame;
+#else
+        return false;
+#endif
+    }
+
     static void ReadKeys(out bool left, out bool right, out bool restart, out bool recal, out bool mode, out bool stance, out bool mute)
     {
         left = right = restart = recal = mode = stance = mute = false;
@@ -901,6 +927,8 @@ public class SkiGame : MonoBehaviour
         GUI.color = Color.white;
         if (board && GUI.Button(new Rect(326, 720 - 140, 220, 34), goofy ? "Goofy(右腳在前)" : "Regular(左腳在前)", btn)) SetStance(!goofy);
         if (GUI.Button(new Rect(board ? 552 : 326, 720 - 140, 120, 34), muted ? "聲音:關" : "聲音:開", btn)) SetMuted(!muted);
+        if (GUI.Button(new Rect(24, 720 - 180, 190, 34), "回正歸零(5 秒)", btn)) wantRecal = 2;
+        if (GUI.Button(new Rect(220, 720 - 180, 170, 34), "完整重新校正", btn)) wantRecal = 1;
 
         // 左下:Joy-Con 狀態與靈敏度
         small.alignment = TextAnchor.MiddleLeft;
@@ -934,7 +962,7 @@ public class SkiGame : MonoBehaviour
                 Text(top, "正在尋找 Joy-Con…", mid, white);
                 break;
             case Phase.CalibNeutral:
-                Text(top, board ? "校正 1/2:站直不動" : "校正 1/2:保持「回正」不動", mid, white);
+                Text(top, zeroOnly ? "回正歸零:保持你要的「回正」姿勢不動" : board ? "校正 1/2:站直不動" : "校正 1/2:保持「回正」不動", mid, white);
                 Text(main, left5.ToString(), big, gold);
                 break;
             case Phase.CalibRight:
@@ -966,7 +994,7 @@ public class SkiGame : MonoBehaviour
             case JoyCon.State.Opened: return "Joy-Con:已找到,等待感測器資料…";
             default:
                 string b = joy.battery >= 0 ? "  電量 " + Mathf.Clamp(joy.battery * 25, 0, 100) + "%" : "";
-                return "Joy-Con (" + (joy.isRight ? "R" : "L") + ") 已連線" + b + "   按 C 重新校正";
+                return "Joy-Con (" + (joy.isRight ? "R" : "L") + ") 已連線" + b + "   覺得歪了就按「回正歸零」";
         }
     }
 }
