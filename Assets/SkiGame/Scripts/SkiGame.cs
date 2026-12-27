@@ -25,7 +25,7 @@ public class SkiGame : MonoBehaviour
     Transform boardBody, rider; TrailRenderer[] trails = new TrailRenderer[2];
 
     enum Kind { Coin, Bomb, Gem, Heart, Magnet, Shield, Ramp }
-    class Item { public GameObject go; public Kind kind; public float x, z, h, spin; public bool used; public Transform spark; }
+    class Item { public GameObject go; public Kind kind; public float x, z, h, spin; public bool used, wide; public Transform spark; }
     const float AIR_DUR = 1.15f, AIR_H = 2.8f, GATE = 320f;
 
     World world;
@@ -39,6 +39,7 @@ public class SkiGame : MonoBehaviour
     Material[] rampMats;
     Rig skiRig, boardRig;
     AudioSource coinSrc, carveSrc, windSrc, musicSrc; AudioClip beepClip, goClip, overClip, landClip, startClip; bool muted; int lastBeep; bool zeroOnly; int wantRecal;   // wantRecal: 1 完整校正、2 只重抓回正
+    float airH = AIR_H, lastRoad = -1f, warnedRoad = -1f; bool crossing; Material[] rampMatsWide; AudioClip warnClip, carClip;
     int combo, stage, jumps; float boostT, comboT, magnetT, air, airT = -1f, distAcc, nextGate, leanCur; bool shield;
     int Mult { get { return 1 + Mathf.Min(4, combo / 5); } }
     readonly List<Item> items = new List<Item>();
@@ -317,6 +318,7 @@ public class SkiGame : MonoBehaviour
         bubble.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         bubble.SetActive(false);
 
+        rampMatsWide = new[] { Mats.Lit(new Color(0.9f, 0.1f, 0.1f), 0.4f), Mats.Lit(Color.white, 0.4f), Mats.Lit(new Color(0.16f, 0.22f, 0.36f), 0.3f) };
         rampMats = new[] { Mats.Lit(new Color(1f, 0.5f, 0.08f), 0.4f), Mats.Lit(Color.white, 0.4f), Mats.Lit(new Color(0.16f, 0.22f, 0.36f), 0.3f) };
     }
 
@@ -345,6 +347,8 @@ public class SkiGame : MonoBehaviour
         }
         boomClip = AudioClip.Create("boom", b.Length, 1, SR, false); boomClip.SetData(b, 0);
         jumpClip = Tone("jump", new[] { 392f, 523f, 784f }, 0.06f);
+        warnClip = Tone("warn", new[] { 880f, 660f, 880f, 660f }, 0.12f);
+        carClip = Tone("car", new[] { 240f, 200f, 150f, 110f, 90f }, 0.12f);
         powerClip = Tone("power", new[] { 523f, 784f, 1047f }, 0.07f);
         gateClip = Tone("gate", new[] { 523f, 659f, 784f, 1047f }, 0.09f);
         beepClip = Tone("beep", new[] { 587f }, 0.1f);
@@ -612,7 +616,7 @@ public class SkiGame : MonoBehaviour
         score = 0; coins = 0; lives = 3; playT = 0; invuln = 0;
         coinLane = 1; coinRun = 0; rowIndex = 0;
         nextRowZ = pz + 70f;
-        boostT = 0; combo = 0; comboT = 0; magnetT = 0; shield = false; air = 0; airT = -1f; stage = 0; distAcc = 0; jumps = 0;
+        airH = AIR_H; crossing = false; lastRoad = -1f; warnedRoad = -1f; boostT = 0; combo = 0; comboT = 0; magnetT = 0; shield = false; air = 0; airT = -1f; stage = 0; distAcc = 0; jumps = 0;
         nextGate = (Mathf.Floor((pz - 10f) / GATE) + 1) * GATE + 10f;
         audioSrc.PlayOneShot(startClip, 0.7f);
         Go(Phase.Playing);
@@ -643,6 +647,13 @@ public class SkiGame : MonoBehaviour
     void SpawnRow()
     {
         float z = nextRowZ;
+        // 賽車道:前方放一整排跳台(三道都能跳),賽車道前後不放其他東西
+        float R = World.ROAD_AT + World.ROAD_EVERY * Mathf.Ceil((z - 14f - World.ROAD_AT) / World.ROAD_EVERY);
+        if (z > R - 26f)
+        {
+            if (lastRoad != R) { lastRoad = R; AddItem(Kind.Ramp, 1, R - 10.8f, 0, true); }
+            nextRowZ = R + 16f; return;
+        }
         if (coinRun <= 0)
         {
             coinLane = Mathf.Clamp(coinLane + Random.Range(-1, 2), 0, 2);
@@ -665,11 +676,11 @@ public class SkiGame : MonoBehaviour
         nextRowZ += Mathf.Max(9f, speed * 0.5f);
     }
 
-    void AddItem(Kind kind, int ln, float z, float h)
+    void AddItem(Kind kind, int ln, float z, float h, bool wide = false)
     {
-        var it = new Item { kind = kind, z = z, h = h };
+        var it = new Item { kind = kind, z = z, h = h, wide = wide };
         it.x = World.Cx(z) + (ln - 1) * World.LANE;
-        if (kind == Kind.Ramp) it.go = BuildRamp(it.x, z);
+        if (kind == Kind.Ramp) it.go = BuildRamp(it.x, z, wide ? 4.3f : 1.25f);
         else
         {
             GameObject proto = kind == Kind.Bomb ? bombProto : kind == Kind.Gem ? gemProto : kind == Kind.Heart ? heartProto
@@ -684,9 +695,9 @@ public class SkiGame : MonoBehaviour
     }
 
     /// <summary>跳台:貼著地形的楔形,斜面是橘白相間的條紋。</summary>
-    GameObject BuildRamp(float x, float z)
+    GameObject BuildRamp(float x, float z, float w)
     {
-        const float w = 1.25f, len = 3.2f, hgt = 1.05f; const int N = 6;
+        const float len = 3.2f, hgt = 1.05f; const int N = 6;
         var mb = new MeshBuilder(3);
         System.Func<float, float, float, Vector3> P = (lx, lz, ly) => new Vector3(x + lx, World.H(x + lx, z + lz) + ly, z + lz);
         for (int i = 0; i < N; i++)
@@ -700,16 +711,18 @@ public class SkiGame : MonoBehaviour
         var go = new GameObject("Ramp");
         go.transform.SetParent(transform, false);
         go.AddComponent<MeshFilter>().sharedMesh = mb.Build();
-        go.AddComponent<MeshRenderer>().sharedMaterials = rampMats;
+        go.AddComponent<MeshRenderer>().sharedMaterials = w > 2f ? rampMatsWide : rampMats;
         return go;
     }
 
-    void Takeoff(int ln)
+    void Takeoff(int ln, bool road)
     {
         airT = 0; jumps++;
         audioSrc.PlayOneShot(jumpClip, 0.8f);
+        airH = road ? 3.8f : AIR_H; crossing = road;
+        if (road) { ln = lane; audioSrc.PlayOneShot(carClip, 0.7f); }                  // 賽車呼嘯而過
         foreach (float t in new[] { 0.25f, 0.42f, 0.58f, 0.75f })                      // 空中的金幣沿著跳躍弧線
-            AddItem(Kind.Coin, ln, pz + speed * AIR_DUR * t, 4 * AIR_H * t * (1 - t));
+            AddItem(Kind.Coin, ln, pz + speed * AIR_DUR * t, 4 * airH * t * (1 - t));
     }
 
     /// <summary>跳躍、連擊計時、里程分數、過關。</summary>
@@ -720,12 +733,15 @@ public class SkiGame : MonoBehaviour
             airT += dt; float t = airT / AIR_DUR;
             if (t >= 1)
             {
-                airT = -1f; air = 0; boostT = 2.5f; audioSrc.PlayOneShot(landClip, 0.9f); score += 20 * Mult; Notice("漂亮落地 +" + 20 * Mult);
+                int pts = (crossing ? 50 : 20) * Mult;
+                airT = -1f; air = 0; boostT = 2.5f; audioSrc.PlayOneShot(landClip, 0.9f); score += pts; Notice(crossing ? "飛越賽車道!+" + pts : "漂亮落地 +" + pts); crossing = false;
                 coinFx.transform.position = pos + Vector3.up * 0.3f; coinFx.Emit(20);
             }
-            else air = 4 * AIR_H * t * (1 - t);
+            else air = 4 * airH * t * (1 - t);
         }
         if (phase != Phase.Playing) return;
+        float nr = World.RoadNear(pz + 60f);
+        if (warnedRoad != nr && nr - pz < 120f && nr - pz > 20f) { warnedRoad = nr; Notice("前方賽車道!整排都是跳台,衝過去飛越"); audioSrc.PlayOneShot(warnClip, 0.6f); }
         if (comboT > 0) { comboT -= dt; if (comboT <= 0) combo = 0; }
         if (magnetT > 0) magnetT -= dt;
         distAcc += speed * dt; while (distAcc >= 10f) { distAcc -= 10f; score += 1; }
@@ -759,10 +775,10 @@ public class SkiGame : MonoBehaviour
             bool hit = false;
             if (it.kind == Kind.Ramp)
             {
-                if (!it.used && airT < 0 && phase == Phase.Playing && pz > it.z + 0.8f && pz < it.z + 3.4f && Mathf.Abs(it.x - px) < 1.25f)
+                if (!it.used && airT < 0 && phase == Phase.Playing && pz > it.z + 0.8f && pz < it.z + 3.4f && Mathf.Abs(it.x - px) < (it.wide ? 4.8f : 1.25f))
                 {
                     it.used = true;
-                    Takeoff(Mathf.RoundToInt((it.x - World.Cx(it.z)) / World.LANE) + 1);
+                    Takeoff(Mathf.RoundToInt((it.x - World.Cx(it.z)) / World.LANE) + 1, it.wide);
                 }
             }
             else if (good && near && Mathf.Abs(air - it.h) < 1.4f)

@@ -71,6 +71,28 @@ public static class Mats
     }
 
     /// <summary>雪道面:壓雪車的條紋,加上兩條藍色虛線分道線。橫向 12 公尺,縱向每 8 公尺重複。</summary>
+    /// <summary>賽車道:柏油、紅白路緣石、白色邊線、黃色中線。u 沿著車道方向重複。</summary>
+    public static Texture2D RoadTexture()
+    {
+        const int W = 256, Hh = 128;
+        var t = new Texture2D(W, Hh, TextureFormat.RGB24, true);
+        var px = new Color[W * Hh];
+        var rng = new System.Random(77);
+        for (int y = 0; y < Hh; y++)
+            for (int x = 0; x < W; x++)
+            {
+                float u = x / (float)W, v = y / (float)Hh, e = Mathf.Min(v, 1 - v), n = (float)rng.NextDouble() * 0.05f;
+                Color c = new Color(0.17f + n, 0.17f + n, 0.19f + n);
+                if (e < 0.075f) c = Mathf.FloorToInt(u * 4) % 2 == 1 ? new Color(0.92f, 0.92f, 0.92f) : new Color(0.85f, 0.12f, 0.10f);
+                else if (e > 0.10f && e < 0.125f) c = new Color(0.95f, 0.95f, 0.95f);
+                else if (Mathf.Abs(v - 0.5f) < 0.018f && u < 0.5f) c = new Color(0.98f, 0.80f, 0.15f);
+                px[y * W + x] = c;
+            }
+        t.SetPixels(px); t.Apply(true);
+        t.wrapModeU = TextureWrapMode.Repeat; t.wrapModeV = TextureWrapMode.Clamp; t.anisoLevel = 16;
+        return t;
+    }
+
     public static Texture2D TrackTexture()
     {
         const int W = 512, Hh = 256;
