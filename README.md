@@ -1,4 +1,8 @@
-# Joy-Con 滑雪(Unity 版)
+# Joy-Con 滑雪
+
+**網頁版(用 Edge 或 Chrome 開):https://shalautie.github.io/joycon-ski-unity/**
+
+網頁版的原始碼在 `docs/`,Unity 版在 `Assets/SkiGame`。
 
 用 Switch 1 Joy-Con 的傾斜換道的滑雪遊戲:三條雪道,吃金幣、躲炸彈。地形、角色、特效全部由程式產生。
 
