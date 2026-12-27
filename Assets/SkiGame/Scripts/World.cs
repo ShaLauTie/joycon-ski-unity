@@ -69,7 +69,7 @@ public class World
         float edge = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(TRACK, TRACK + 3f, au));
         h += (Mathf.PerlinNoise(px * 0.5f, pz * 0.5f) - 0.5f) * 0.35f * edge;
         float rd = Mathf.Abs(z - RoadNear(z));
-        if (rd < 11f) h = Mathf.Lerp(Base(z), h, Mathf.SmoothStep(0, 1, Mathf.InverseLerp(5.5f, 11f, rd)));
+        if (rd < 18f) h = Mathf.Lerp(Base(z), h, Mathf.SmoothStep(0, 1, Mathf.InverseLerp(10.5f, 18f, rd)));
         return h;
     }
 
@@ -93,7 +93,8 @@ public class World
         var paint = new[] { new Color(0.88f, 0.10f, 0.10f), new Color(0.10f, 0.43f, 0.88f), new Color(0.96f, 0.77f, 0.09f), new Color(0.09f, 0.69f, 0.35f), new Color(0.95f, 0.42f, 0.10f), Color.white };
         carPaint = new Material[paint.Length];
         for (int i = 0; i < paint.Length; i++) carPaint[i] = Mats.Lit(paint[i], 0.8f);
-        propMats = new Material[M_COUNT];
+        propMats = new Material[M_COUNT + (Models.Loaded ? Models.Palette.Length : 0)];
+        for (int i = 0; i < Models.Palette.Length; i++) propMats[M_COUNT + i] = Mats.Lit(Models.Palette[i], 0.15f);
         propMats[M_PINE] = Mats.Lit(new Color(0.13f, 0.36f, 0.22f), 0.1f);
         propMats[M_PINE2] = Mats.Lit(new Color(0.09f, 0.27f, 0.20f), 0.1f);
         propMats[M_SNOW] = Mats.Lit(new Color(0.96f, 0.98f, 1f), 0.35f);
@@ -296,7 +297,7 @@ public class World
         AddMesh(go, "Track", MakeMesh(vs, ns, uv, ts), new[] { trackMat }, false);
 
         // 樹、岩石、旗子等
-        var mb = new MeshBuilder(M_COUNT);
+        var mb = new MeshBuilder(propMats.Length);
         var rng = new System.Random(c * 7919 + 13);
         float R = RoadNear(z0 + CHUNK * 0.5f);
         if (R >= z0 && R < z0 + CHUNK) BuildRoad(c, R, go, mb);
@@ -314,10 +315,13 @@ public class World
             float au = 8.5f + r * r * 62f + (float)rng.NextDouble() * 3f;
             float x = Cx(z) + (rng.Next(2) == 0 ? -au : au);
             if (cabinZ > 0 && Mathf.Abs(z - cabinZ) < 7f && Mathf.Abs(x - cabinX) < 7f) continue;
-            if (Mathf.Abs(z - R) < 14f) continue;                     // 賽車道上不種樹
+            if (Mathf.Abs(z - R) < 18f) continue;                     // 賽車道上不種樹
             // 用雜訊讓樹成群,留出空地
             if (Mathf.PerlinNoise(x * 0.06f + 300f, z * 0.06f) < 0.36f && au > 14f) continue;
-            Pine(mb, new Vector3(x, H(x, z), z), 3.2f + (float)rng.NextDouble() * 4.6f, rng);
+            float th = 3.2f + (float)rng.NextDouble() * 4.6f;
+            string tn = TREES[rng.Next(TREES.Length)]; var tm = Models.Get(tn);
+            if (tm != null) mb.Model(tm, M_COUNT, new Vector3(x, H(x, z) - 0.2f, z), th * (tn[0] == 'P' ? 1.15f : 0.85f) / tm.h, (float)rng.NextDouble() * 6.28f);
+            else Pine(mb, new Vector3(x, H(x, z), z), th, rng);
         }
         for (int k = 0; k < 5; k++)
         {
@@ -325,11 +329,22 @@ public class World
             float au = 9f + (float)rng.NextDouble() * 45f;
             float x = Cx(z) + (rng.Next(2) == 0 ? -au : au);
             float s = 0.7f + (float)rng.NextDouble() * 1.6f;
-            if (Mathf.Abs(z - R) < 14f) continue;
+            if (Mathf.Abs(z - R) < 18f) continue;
             Vector3 p = new Vector3(x, H(x, z), z);
+            if (mb.Model(Models.Get("Rock_Snow_" + (1 + rng.Next(7))), M_COUNT, p - Vector3.up * s * 0.15f, s * 1.5f, (float)rng.NextDouble() * 6.28f)) continue;
             mb.Blob(M_ROCK, p + Vector3.up * s * 0.25f, new Vector3(s * 1.2f, s * 0.8f, s), rng, 0.45f);
             mb.Blob(M_SNOW, p + Vector3.up * s * 0.78f, new Vector3(s * 0.95f, s * 0.36f, s * 0.8f), rng, 0.25f);
         }
+        if (Models.Loaded)
+            for (int k = 0; k < 7; k++)                               // 雪道邊的灌木、樹樁、倒木、小石頭
+            {
+                float z = z0 + (float)rng.NextDouble() * CHUNK, au = 7.6f + (float)rng.NextDouble() * 16f;
+                float x = Cx(z) + (rng.Next(2) == 0 ? -au : au);
+                string nm = SMALL[rng.Next(SMALL.Length)];
+                float sc = 1.1f + (float)rng.NextDouble() * 0.9f, yaw = (float)rng.NextDouble() * 6.28f;
+                if (Mathf.Abs(z - R) < 18f) continue;
+                mb.Model(Models.Get(nm), M_COUNT, new Vector3(x, H(x, z) - 0.08f, z), sc, yaw);
+            }
         // 雪道兩旁的旗子,每 20 公尺一對
         for (float z = z0; z < z0 + CHUNK - 0.1f; z += 20f)
         {
@@ -361,6 +376,10 @@ public class World
         return go;
     }
 
+    static readonly string[] TREES = { "PineTree_Snow_1", "PineTree_Snow_2", "PineTree_Snow_3", "PineTree_Snow_4", "PineTree_Snow_5", "PineTree_Snow_2", "PineTree_Snow_3", "PineTree_Snow_4", "CommonTree_Snow_1", "CommonTree_Snow_3", "BirchTree_Dead_Snow_1", "BirchTree_Dead_Snow_3" };
+    static readonly string[] SMALL = { "Bush_Snow_1", "Bush_Snow_2", "TreeStump_Snow", "WoodLog_Snow", "Rock_Snow_3", "Rock_Snow_5" };
+    static readonly string[] CARS = { "raceCarRed", "raceCarGreen", "raceCarOrange", "raceCarWhite" };
+
     /// <summary>橫越雪道的賽車道:路面、賽車、兩端的隧道口、跳台前的黑白格旗拱門。</summary>
     void BuildRoad(int c, float R, GameObject go, MeshBuilder mb)
     {
@@ -389,12 +408,32 @@ public class World
             var car = new GameObject("Car");
             car.transform.SetParent(go.transform, false);
             if (dir < 0) car.transform.localRotation = Quaternion.Euler(0, 180f, 0);
-            AddMesh(car, "Body", CarMesh(), new[] { carPaint[rng.Next(carPaint.Length)], carDark }, true);
+            int paint = rng.Next(carPaint.Length); var cm = Models.Get(CARS[rng.Next(CARS.Length)]);
+            if (cm != null) { var cb = new MeshBuilder(propMats.Length); cb.Model(cm, M_COUNT, Vector3.zero, 3.3f, 0); AddMesh(car, "Body", cb.Build(), propMats, true); }
+            else AddMesh(car, "Body", CarMesh(), new[] { carPaint[paint], carDark }, true);
             road.cars.Add(new Car { tf = car.transform, dir = dir, v = 26f + (float)rng.NextDouble() * 14f, off = (float)rng.NextDouble() * 150f, zLane = R - dir * 2.1f });
         }
         roads.Add(road);
 
         for (int sd = -1; sd <= 1; sd += 2) mb.Box(M_DARK, new Vector3(cx + sd * 76f, Base(R) + 3f, R), new Vector3(9f, 8f, 14f), 0);
+        if (Models.Loaded)                                     // 賽道設施:看台、帳篷、旗塔、燈柱、護欄
+            for (int sd = -1; sd <= 1; sd += 2)
+            {
+                // 看台在下坡側,正面朝著滑下來的人
+                mb.Model(Models.Get("grandStandCovered"), M_COUNT, new Vector3(cx + sd * 15f, Base(R + 10f) - 0.2f, R + 10f), 8f, 0);
+                mb.Model(Models.Get("grandStand"), M_COUNT, new Vector3(cx + sd * 24.5f, Base(R + 10f) - 0.2f, R + 10f), 8f, 0);
+                mb.Model(Models.Get("tent"), M_COUNT, new Vector3(cx + sd * 13f, Base(R - 9.5f) - 0.1f, R - 9.5f), 5f, 0);
+                mb.Model(Models.Get("tentClosed"), M_COUNT, new Vector3(cx + sd * 19.5f, Base(R - 9.5f) - 0.1f, R - 9.5f), 5f, 0);
+                for (int e = -1; e <= 1; e += 2)
+                {
+                    float ds = e * 6f;
+                    mb.Model(Models.Get(e < 0 ? "bannerTowerRed" : "bannerTowerGreen"), M_COUNT, new Vector3(cx + sd * 7.6f, Base(R + ds), R + ds), 5f, 0);
+                    foreach (float dx in new[] { 31f, 46f })
+                        mb.Model(Models.Get("lightPostLarge"), M_COUNT, new Vector3(cx + sd * dx, Base(R + ds), R + ds), 9f, e < 0 ? Mathf.PI : 0);
+                    for (int i = 0; i < 22; i++)
+                        mb.Model(Models.Get(i % 2 == 1 ? "barrierWhite" : "barrierRed"), M_COUNT, new Vector3(cx + sd * (9.2f + i * 1.5f), Base(R + e * 5.3f), R + e * 5.3f), 6f, 0);
+                }
+            }
         float az = R - 17f, acx = Cx(az), ay = Base(az);
         for (int sd = -1; sd <= 1; sd += 2) mb.Box(M_DARK, new Vector3(acx + sd * 7.6f, ay + 3.2f, az), new Vector3(0.35f, 6.4f, 0.35f), 0);
         for (int i = 0; i < 12; i++)

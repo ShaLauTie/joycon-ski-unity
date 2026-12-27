@@ -41,6 +41,10 @@
 - 有背景音樂、刮雪聲、風聲、金幣(連擊越高音越高)、倒數、起跳、落地、道具、過關、結束音效,全部由程式合成。
 - 左下角按鈕或鍵盤 N 可以關閉聲音。網頁版要先用滑鼠點一下畫面才會出聲(瀏覽器的規定)。
 
+【模型】
+- 樹、岩石、賽車、看台等用的是 Quaternius 和 Kenney 的免費 CC0 模型,來源見 CREDITS.md。
+- Unity 版要連同 Assets\SkiGame\Resources 資料夾一起複製(裡面是模型檔),少了它會退回程式畫的簡單模型。
+
 【檔案】
 Assets\SkiGame\Scripts\SkiGame.cs   遊戲流程、角色、金幣炸彈、畫面文字
 Assets\SkiGame\Scripts\World.cs     雪山地形、樹、岩石、小屋、旗門、遠山、天空

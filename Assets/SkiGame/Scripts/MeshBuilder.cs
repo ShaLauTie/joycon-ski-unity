@@ -28,6 +28,29 @@ public class MeshBuilder
         tris[m].Add(i); tris[m].Add(i + 1); tris[m].Add(i + 2);
     }
 
+    /// <summary>放一個外部模型。matBase = 調色盤第 0 色對應的材質編號,sc = 放大倍率,yaw = 繞垂直軸的角度(弧度)。</summary>
+    public bool Model(Models.Model m, int matBase, Vector3 p, float sc, float yaw)
+    {
+        if (m == null) return false;
+        float cs = Mathf.Cos(yaw) * sc, sn = Mathf.Sin(yaw) * sc;
+        for (int t = 0; t < m.idx.Length; t++)
+        {
+            // 模型是右手座標,Unity 是左手座標:z 反向,三角形頂點順序對調
+            Vector3 a = Place(m.pos[t * 3], p, cs, sn, sc), b = Place(m.pos[t * 3 + 2], p, cs, sn, sc), c = Place(m.pos[t * 3 + 1], p, cs, sn, sc);
+            Vector3 nn = Vector3.Cross(b - a, c - a).normalized;
+            int i = v.Count;
+            v.Add(a); v.Add(b); v.Add(c);
+            n.Add(nn); n.Add(nn); n.Add(nn);
+            var list = tris[matBase + m.idx[t]];
+            list.Add(i); list.Add(i + 1); list.Add(i + 2);
+        }
+        return true;
+    }
+    static Vector3 Place(Vector3 q, Vector3 p, float cs, float sn, float sc)
+    {
+        return new Vector3(p.x + q.x * cs + q.z * sn, p.y + q.y * sc, p.z + q.x * sn - q.z * cs);
+    }
+
     public void Quad(int m, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 hint)
     {
         Tri(m, a, b, c, hint); Tri(m, a, c, d, hint);
