@@ -398,7 +398,8 @@ function buildChunk(c) {
   if (MODELS && c > 1 && c % 3 === 1 && !nearRoad(s0 + 20, 24)) {              // 村莊:一棟房子加幾樣雜物
     const side = r() < 0.5 ? -1 : 1, b = BUILDINGS[Math.floor(r() * BUILDINGS.length)], m = MODELS[b[0]];
     cabS = s0 + 20; cabX = Cx(cabS) + side * (16 + r() * 6);
-    mb.model(b[0], cabX, H(cabX, cabS) - 0.5, cabS, b[1] / m.h, (side > 0 ? -1 : 1) * Math.PI / 2 + (r() - 0.5) * 0.7);
+    if (r() < 0.25) cabin(mb, cabX, cabS, r);                                  // 四次有一次是原本的小木屋
+    else mb.model(b[0], cabX, H(cabX, cabS) - 0.5, cabS, b[1] / m.h, (side > 0 ? -1 : 1) * Math.PI / 2 + (r() - 0.5) * 0.7);
     for (let k = 0; k < 3; k++) {
       const v = VPROPS[Math.floor(r() * VPROPS.length)], x = cabX - side * (6.5 + r() * 2.5), ps2 = cabS + (k - 1) * 3.6 + (r() - 0.5);
       mb.model(v[0], x, H(x, ps2) - 0.05, ps2, v[1] / MODELS[v[0]].h, r() * 6.28);
@@ -420,12 +421,12 @@ function buildChunk(c) {
     if (nearRoad(s, 18)) continue;                                           // 賽車道上不種樹
     if (perlin(x * 0.06 + 300, s * 0.06) < 0.42 && au > 14) continue;        // 讓樹成群,留出空地
     const tn = TREES[Math.floor(r() * TREES.length)], tm = MODELS && MODELS[tn];
-    if (tm) mb.model(tn, x, H(x, s) - 0.2, s, h * (tn[0] === 'P' ? 1.15 : 0.85) / tm.h, r() * 6.28); else pine(mb, x, H(x, s), s, h, r);
+    if (tm && r() > 0.28) mb.model(tn, x, H(x, s) - 0.2, s, h * (tn[0] === 'P' ? 1.15 : 0.85) / tm.h, r() * 6.28); else pine(mb, x, H(x, s), s, h, r);
   }
   for (let k = 0; k < 5; k++) {
     const s = s0 + r() * CHUNK, au = 9 + r() * 45, x = Cx(s) + (r() < 0.5 ? -au : au), z = 0.7 + r() * 1.6, y = H(x, s);
     if (nearRoad(s, 18)) continue;
-    if (mb.model('Rock_Snow_' + (1 + Math.floor(r() * 7)), x, y - z * 0.15, s, z * 1.5, r() * 6.28)) continue;
+    if (r() > 0.35 && mb.model('Rock_Snow_' + (1 + Math.floor(r() * 7)), x, y - z * 0.15, s, z * 1.5, r() * 6.28)) continue;   // 其餘用原本程式畫的岩石
     mb.blob([x, y + z * 0.25, s], [z * 1.2, z * 0.8, z], r, 0.45, C.rock);
     mb.blob([x, y + z * 0.78, s], [z * 0.95, z * 0.36, z * 0.8], r, 0.25, C.snow);
   }
