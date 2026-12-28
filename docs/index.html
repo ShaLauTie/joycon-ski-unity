@@ -305,7 +305,7 @@ const roadMat = new THREE.MeshLambertMaterial({ map: roadTexture(), side: THREE.
 const CAR_COLORS = [0xe01b1b, 0x1b6fe0, 0xf5c518, 0x18b05a, 0xf26a1b, 0xffffff];
 const carGeo = { box: new THREE.BoxGeometry(1, 1, 1), wheel: new THREE.CylinderGeometry(0.34, 0.34, 0.3, 14).rotateX(Math.PI / 2) }, carDark = new THREE.MeshLambertMaterial({ color: 0x15151a });
 function makeCar(color, kind) {                 // 車頭朝 +x
-  if (MODELS) { const b = new Builder(); if (b.model(['raceCarRed', 'raceCarGreen', 'raceCarOrange', 'raceCarWhite'][kind], 0, 0, 0, 3.3)) return b.mesh(); }
+  if (MODELS) { const b = new Builder(); if (b.model(EV_CARS[kind % EV_CARS.length], 0, 0, 0, 1)) return b.mesh(); }
   const g = new THREE.Group(), m = new THREE.MeshPhongMaterial({ color, shininess: 80, specular: 0xffffff });
   const b = (mat, sx, sy, sz, x, y, z) => { const o = new THREE.Mesh(carGeo.box, mat); o.scale.set(sx, sy, sz); o.position.set(x, y, z); o.castShadow = true; g.add(o); };
   b(m, 2.7, 0.34, 1.0, 0, 0.42, 0); b(m, 1.4, 0.2, 0.42, 1.9, 0.36, 0); b(m, 0.12, 0.08, 1.5, 2.5, 0.3, 0);       // 車身、車鼻、前翼
@@ -314,6 +314,7 @@ function makeCar(color, kind) {                 // 車頭朝 +x
   for (const [wx, wz] of [[1.25, 0.68], [1.25, -0.68], [-1.1, 0.7], [-1.1, -0.7]]) { const w = new THREE.Mesh(carGeo.wheel, carDark); w.position.set(wx, 0.34, wz); w.castShadow = true; g.add(w); }
   return g;
 }
+const EV_CARS = ['ev_roadster', 'ev_roadster_red', 'ev_sedan_s', 'ev_sedan_s_black', 'ev_sedan_3', 'ev_sedan_3_silver', 'ev_suv_x', 'ev_suv_y', 'ev_truck'];   // 電動車:初代跑車、轎車、休旅車、皮卡
 const roads = [];
 function buildRoad(c, R, grp, mb) {
   const cx = Cx(R), pos = [], uv = [], idx = [];
@@ -325,9 +326,9 @@ function buildRoad(c, R, grp, mb) {
   const m = new THREE.Mesh(g, roadMat); m.receiveShadow = true; grp.add(m);
   const rd = { c, R, cx, cars: [] }, r = rng(R + 5);
   for (let k = 0; k < 5; k++) {
-    const dir = k % 2 ? -1 : 1, car = makeCar(CAR_COLORS[Math.floor(r() * CAR_COLORS.length)], Math.floor(r() * 4));
+    const dir = k % 2 ? -1 : 1, car = makeCar(CAR_COLORS[Math.floor(r() * CAR_COLORS.length)], (Math.floor(R / ROAD_EVERY) * 5 + k * 2 + Math.floor(r() * 2)) % EV_CARS.length);   // 每條路的車款都不太一樣
     if (dir < 0) car.rotation.y = Math.PI;
-    grp.add(car); rd.cars.push({ car, dir, v: 26 + r() * 14, off: r() * 150, sLane: R + dir * 2.1 });
+    grp.add(car); rd.cars.push({ car, dir, v: 20 + r() * 12, off: r() * 150, sLane: R + dir * 2.1 });
   }
   roads.push(rd);
   for (const sd of [-1, 1]) mb.box([cx + sd * 76, Base(R) + 3, R], [9, 8, 14], 0, C.dark);                       // 兩端的隧道口

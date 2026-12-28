@@ -442,7 +442,8 @@ public class World
     static readonly string[] ANIMALS = { "Deer", "Stag", "Fox", "Wolf", "Husky", "ShibaInu", "Deer" };
     static readonly float[] ANIMAL_H = { 1.9f, 2.4f, 0.85f, 1.05f, 0.9f, 0.75f, 1.9f };
     static readonly string[] SMALL = { "Bush_Snow_1", "Bush_Snow_2", "TreeStump_Snow", "WoodLog_Snow", "Rock_Snow_3", "Rock_Snow_5" };
-    static readonly string[] CARS = { "raceCarRed", "raceCarGreen", "raceCarOrange", "raceCarWhite" };
+    // 電動車:初代跑車、轎車、休旅車、皮卡
+    static readonly string[] CARS = { "ev_roadster", "ev_roadster_red", "ev_sedan_s", "ev_sedan_s_black", "ev_sedan_3", "ev_sedan_3_silver", "ev_suv_x", "ev_suv_y", "ev_truck" };
 
     /// <summary>橫越雪道的賽車道:路面、賽車、兩端的隧道口、跳台前的黑白格旗拱門。</summary>
     void BuildRoad(int c, float R, GameObject go, MeshBuilder mb)
@@ -472,10 +473,10 @@ public class World
             var car = new GameObject("Car");
             car.transform.SetParent(go.transform, false);
             if (dir < 0) car.transform.localRotation = Quaternion.Euler(0, 180f, 0);
-            int paint = rng.Next(carPaint.Length); var cm = Models.Get(CARS[rng.Next(CARS.Length)]);
-            if (cm != null) { var cb = new MeshBuilder(propMats.Length); cb.Model(cm, M_COUNT, Vector3.zero, 3.3f, 0); AddMesh(car, "Body", cb.Build(), propMats, true); }
+            int paint = rng.Next(carPaint.Length); var cm = Models.Get(CARS[(Mathf.FloorToInt(R / ROAD_EVERY) * 5 + k * 2 + rng.Next(2)) % CARS.Length]);   // 每條路的車款都不太一樣
+            if (cm != null) { var cb = new MeshBuilder(propMats.Length); cb.Model(cm, M_COUNT, Vector3.zero, 1f, 0); AddMesh(car, "Body", cb.Build(), propMats, true); }
             else AddMesh(car, "Body", CarMesh(), new[] { carPaint[paint], carDark }, true);
-            road.cars.Add(new Car { tf = car.transform, dir = dir, v = 26f + (float)rng.NextDouble() * 14f, off = (float)rng.NextDouble() * 150f, zLane = R - dir * 2.1f });
+            road.cars.Add(new Car { tf = car.transform, dir = dir, v = 20f + (float)rng.NextDouble() * 12f, off = (float)rng.NextDouble() * 150f, zLane = R - dir * 2.1f });
         }
         roads.Add(road);
 
