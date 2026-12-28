@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>特斯拉 3D 觀賞模式 — Model S / 3 / X / Y 歷代車型</title>
+<style>
+  :root { --panel:rgba(16,19,25,.74); --line:rgba(255,255,255,.13); --text:#eef1f5; --muted:#9aa3b0; --accent:#e82127; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#c9ccd1; color:var(--text);
+    font-family:"Segoe UI","Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif; transition:background .5s; }
+  body.night { background:#040506; }
+  #stage { position:fixed; inset:0; }
+  #stage iframe { position:absolute; inset:0; width:100%; height:100%; border:0; visibility:hidden; }
+  #stage iframe.on { visibility:visible; }
+  /* 比較模式:畫面左右各一台 */
+  body.cmp #stage { left:232px; }
+  body.cmp #stage iframe.L { width:50%; }
+  body.cmp #stage iframe.R { width:50%; left:50%; }
+  body.cmp #stage::after { content:""; position:absolute; left:50%; top:0; bottom:0; width:1px; background:rgba(128,128,128,.45); pointer-events:none; }
+  body.cmp #cars u { margin-left:5px; }
+  body.cmp #cars span { display:none; }
+  #cars i { position:absolute; right:8px; top:7px; font-style:normal; font-size:11px; font-weight:700; padding:2px 7px; border-radius:8px; background:var(--accent); color:#fff; margin-top:1px; }
+  body.cmp #info { left:calc(50% + 116px); right:auto; transform:translateX(-50%); top:12px; width:min(470px,calc(100vw - 480px)); padding:8px 14px; }
+  #info table.vs th { font-size:16px; padding:4px 0 6px; text-align:right; }
+  #info table.vs th:first-child { text-align:left; font-size:12px; font-weight:400; color:var(--muted); }
+  #info table.vs td { padding:4px 0; text-align:right; font-variant-numeric:tabular-nums; }
+  #info table.vs td:first-child { text-align:left; }
+  #info table.vs td.hi { color:#fff; font-weight:700; }
+  #info table.vs td.hi::after { content:" ▲"; font-size:9px; color:var(--accent); }
+  #ang { flex-basis:100%; display:flex; gap:8px; justify-content:center; align-items:center; flex-wrap:wrap; }
+  #ang em { font-style:normal; font-size:12px; color:var(--muted); }
+  #ctl #ang button.b { padding:7px 13px; font-size:13px; }
+  #ctl #ang button.b.on, #ctl #bCmp.on { background:rgba(232,33,39,.22); border-color:rgba(232,33,39,.8); }
+  .panel { position:fixed; background:var(--panel); border:1px solid var(--line); border-radius:14px;
+    backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); z-index:2; }
+  .top { position:fixed; left:16px; top:12px; display:flex; align-items:baseline; gap:14px; z-index:2; padding:6px 12px; border-radius:10px; background:var(--panel); }
+  .top h1 { margin:0; font-size:17px; font-weight:700; letter-spacing:.06em; }
+  .top a { color:var(--text); opacity:.75; font-size:13px; text-decoration:none; }
+  .top a:hover { opacity:1; text-decoration:underline; }
+  #cars { left:16px; top:60px; width:208px; padding:8px; display:flex; flex-direction:column; gap:6px; }
+  #cars button { all:unset; position:relative; cursor:pointer; padding:7px 12px; border-radius:10px; border:1px solid transparent; display:block; }
+  #cars button:hover { background:rgba(255,255,255,.07); }
+  #cars button:focus-visible { outline:2px solid #fff; }
+  #cars button.on { background:rgba(232,33,39,.18); border-color:rgba(232,33,39,.75); }
+  #cars { max-height:calc(100vh - 190px); overflow-y:auto; }
+  #cars b { display:inline-block; font-size:16px; letter-spacing:.03em; }
+  #cars u { text-decoration:none; font-size:11px; color:var(--muted); margin-left:8px; white-space:nowrap; }
+  #info table.vs th small { display:block; font-size:11px; font-weight:400; color:var(--muted); }
+  #cars span { display:block; font-size:12px; color:var(--muted); margin-top:2px; }
+  #info { right:16px; top:60px; width:270px; padding:16px 16px 12px; }
+  #info h2 { margin:0; font-size:24px; letter-spacing:.03em; }
+  #info .sub { color:var(--muted); font-size:13px; margin:4px 0 12px; }
+  #info table { width:100%; border-collapse:collapse; font-size:13px; }
+  #info td { padding:6px 0; border-top:1px solid var(--line); }
+  #info td:first-child { color:var(--muted); white-space:nowrap; padding-right:10px; }
+  #info td:last-child { text-align:right; font-variant-numeric:tabular-nums; }
+  #info .note { margin:12px 0 0; font-size:11px; line-height:1.55; color:var(--muted); }
+  #info .note a { color:#c9d2de; }
+  #ctl { left:50%; bottom:16px; transform:translateX(-50%); padding:10px 12px; display:flex; align-items:center; gap:10px; flex-wrap:wrap; justify-content:center; max-width:calc(100vw - 24px); }
+  #ctl button.b { font:inherit; font-size:14px; font-weight:600; color:var(--text); background:rgba(255,255,255,.08);
+    border:1px solid var(--line); border-radius:10px; padding:9px 14px; cursor:pointer; white-space:nowrap; }
+  #ctl button.b:hover { background:rgba(255,255,255,.16); }
+  #ctl button.b:disabled { opacity:.45; cursor:default; }
+  #ctl #bLight { min-width:118px; }
+  #ctl #bLight.on { background:#f5f1d6; color:#15161a; border-color:#fff; box-shadow:0 0 18px rgba(255,244,190,.55); }
+  #ctl .sw { display:flex; gap:7px; align-items:center; padding:0 4px; }
+  #ctl .sw button { width:24px; height:24px; border-radius:50%; border:2px solid rgba(255,255,255,.35); cursor:pointer; padding:0; font-size:10px; color:#fff; }
+  #ctl .sw button.on { border-color:#fff; box-shadow:0 0 0 2px rgba(255,255,255,.35); }
+  #hint { position:fixed; left:50%; bottom:84px; transform:translateX(-50%); font-size:12px; color:#fff; background:rgba(0,0,0,.45); padding:4px 10px; border-radius:8px;
+    pointer-events:none; white-space:nowrap; z-index:2; }
+  #load { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); z-index:3; padding:14px 22px; font-size:15px; display:none; pointer-events:none; }
+  #err { position:fixed; inset:0; display:none; align-items:center; justify-content:center; text-align:center; padding:24px; background:#0b0d11; font-size:16px; line-height:1.8; z-index:9; }
+  @media (max-width: 900px) {
+    .top h1 { font-size:14px; } .top { left:8px; top:6px; }
+    #cars { left:8px; right:8px; top:44px; width:auto; flex-direction:row; flex-wrap:wrap; padding:5px; gap:4px; max-height:none; }
+    #cars button { flex:1 1 30%; padding:4px 2px; text-align:center; }
+    #cars b { font-size:13px; } #cars span { display:none; } #cars u { display:block; margin:0; font-size:10px; } #cars i { display:none !important; }
+    #cars button.on:nth-child(n) { background:rgba(232,33,39,.3); }
+    #info { left:8px; right:8px; top:auto; width:auto; padding:10px 12px; }
+    #info h2 { font-size:18px; display:inline; } #info .sub { display:inline; margin-left:8px; }
+    #info table { margin-top:6px; display:block; } #info tbody { display:grid; grid-template-columns:1fr 1fr; column-gap:16px; }
+    #info tr { display:flex; justify-content:space-between; border-top:1px solid var(--line); } #info td { padding:3px 0; font-size:12px; border:0; }
+    #info .note { display:none; }
+    #ctl { bottom:8px; gap:6px; padding:8px; } #ctl button.b { padding:8px 10px; font-size:13px; }
+    #hint { display:none; }
+    /* 窄螢幕的比較模式:上下各一台,比較表收起來 */
+    body.cmp #stage { left:0; top:160px; }
+    body.cmp #stage iframe.L { width:100%; height:50%; }
+    body.cmp #stage iframe.R { width:100%; height:50%; left:0; top:50%; }
+    body.cmp #stage::after { left:0; right:0; top:50%; bottom:auto; width:auto; height:1px; }
+    body.cmp #cars { width:auto; } body.cmp #info { display:none; }
+  }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div class="top"><h1>特斯拉 3D 觀賞</h1><a href="index.html">← 回首頁</a></div>
+<nav id="cars" class="panel" aria-label="車款"></nav>
+<aside id="info" class="panel" aria-live="polite"></aside>
+<div id="hint">滑鼠拖曳旋轉 · 滾輪縮放 · 右鍵拖曳平移 · 觸控可單指旋轉、雙指縮放</div>
+<div id="load" class="panel">模型載入中…</div>
+<div id="ctl" class="panel">
+  <div id="ang" aria-label="視角"><em>視角</em></div>
+  <button class="b" id="bLight" aria-pressed="false" disabled>💡 開車燈</button>
+  <button class="b" id="bEnv" aria-pressed="true" disabled>展間燈:亮</button>
+  <button class="b" id="bCmp" aria-pressed="false">⇄ 比較兩台</button>
+  <div class="sw" id="sw" aria-label="車色"></div>
+</div>
+<div id="err"></div>
+
+<script src="https://static.sketchfab.com/api/sketchfab-viewer-1.12.1.js"></script>
+<script>
+/* 3D 模型是嵌入 Sketchfab 上的作品(作者 geyges),本頁只負責切換車款、開關燈與調暗場景。
+   尺寸(長/寬/高/軸距)取自公開規格。 */
+const CARS=[
+ { id:'s', uid:'1dc136976d8746deb1b90700bbd55232', name:'Model S', gen:'2021 至今', short:'豪華掀背轎跑', sub:'2025 年式 · 豪華掀背轎跑', src:'Tesla Model S Plaid (2021)',
+   specs:[['車身型式','五門掀背'],['座位數','5 人座'],['車長','5,021 mm'],['車寬(不含後視鏡)','1,987 mm'],['車高','1,431 mm'],['軸距','2,960 mm']],
+   note:'模型為 2021 改款車身的 Plaid 版,外型與 2025 年式幾乎相同,2025 年中小改款的細節不含在內。' },
+ { id:'s16', uid:'5fc004265dbf400b907f7c0e4e32459b', name:'Model S', gen:'2016–2020', short:'第一次改款(拿掉假水箱罩)', sub:'2016–2020 年式 · 第一次改款', src:'Tesla Model S (2020)',
+   specs:[['車身型式','五門掀背'],['座位數','5 人座'],['車長','4,979 mm'],['車寬(不含後視鏡)','1,964 mm'],['車高','1,445 mm'],['軸距','2,960 mm']],
+   note:'2016 年改款:車頭拿掉黑色假水箱罩、換上 LED 頭燈。模型為 2020 年式。' },
+ { id:'s12', uid:'fc935ddf0e4e4353b8cde70298c83df6', name:'Model S', gen:'2012–2016', short:'初代(黑色鼻頭)', sub:'2012–2016 年式 · 初代', src:'Tesla Model S (2012)',
+   specs:[['車身型式','五門掀背'],['座位數','5 人座'],['車長','4,970 mm'],['車寬(不含後視鏡)','1,964 mm'],['車高','1,445 mm'],['軸距','2,960 mm']],
+   note:'2012 年上市的初代車型,車頭有黑色橢圓形鼻頭。' },
+ { id:'3', uid:'c123cf3df2e14561a80c9ef5d88e3076', name:'Model 3', gen:'2024 至今', short:'四門轎車(Highland 改款)', sub:'2025 年式 · 四門轎車(Highland 改款)', src:'Tesla Model 3 Performance (2024)',
+   specs:[['車身型式','四門轎車'],['座位數','5 人座'],['車長','4,720 mm'],['車寬(不含後視鏡)','1,850 mm'],['車高','1,441 mm'],['軸距','2,875 mm']],
+   note:'模型為 Highland 改款的 Performance 版,保桿與輪圈和一般版略有不同。' },
+ { id:'3o', uid:'5de21563ba834d269f6f67e79f07633b', name:'Model 3', gen:'2017–2023', short:'改款前(初代)', sub:'2017–2023 年式 · 改款前', src:'Tesla Model 3 (2019)',
+   specs:[['車身型式','四門轎車'],['座位數','5 人座'],['車長','4,694 mm'],['車寬(不含後視鏡)','1,850 mm'],['車高','1,443 mm'],['軸距','2,875 mm']],
+   note:'Highland 改款之前的初代車型。模型為 2019 年式。' },
+ { id:'x', uid:'10e3e02cb14e40419e54151d2144c01a', name:'Model X', gen:'2021 至今', short:'大型 SUV(鷹翼門)', sub:'2025 年式 · 大型 SUV', src:'Tesla Model X Plaid (2021)',
+   specs:[['車身型式','五門 SUV(鷹翼式後門)'],['座位數','5 / 6 / 7 人座'],['車長','5,057 mm'],['車寬(不含後視鏡)','1,999 mm'],['車高','1,680 mm'],['軸距','2,965 mm']],
+   note:'模型為 2021 改款車身的 Plaid 版,外型與 2025 年式幾乎相同,2025 年中小改款的細節不含在內。' },
+ { id:'xo', uid:'b19485b7dbaa4e248c82f3cdb3b275ba', name:'Model X', gen:'2015–2020', short:'改款前(初代)', sub:'2015–2020 年式 · 改款前', src:'Tesla Model X (2015-2020)',
+   specs:[['車身型式','五門 SUV(鷹翼式後門)'],['座位數','5 / 6 / 7 人座'],['車長','5,036 mm'],['車寬(不含後視鏡)','1,999 mm'],['車高','1,684 mm'],['軸距','2,965 mm']],
+   note:'2021 年改款之前的初代車型。' },
+ { id:'y', uid:'2750c52c74b34b3ca6738b56627eb8ca', name:'Model Y', gen:'2025 至今', short:'跨界 SUV(Juniper 改款)', sub:'2025 年式 · 跨界 SUV(Juniper 改款)', src:'Tesla Model Y Performance (2025)',
+   specs:[['車身型式','五門跨界 SUV'],['座位數','5 人座'],['車長','4,790 mm'],['車寬(不含後視鏡)','1,920 mm'],['車高','1,624 mm'],['軸距','2,890 mm']],
+   note:'模型為 Juniper 改款的 Performance 版,保桿與輪圈和一般版略有不同。' },
+ { id:'yo', uid:'45062c4420074e6593a51918e4b8fff2', name:'Model Y', gen:'2020–2024', short:'改款前(初代)', sub:'2020–2024 年式 · 改款前', src:'Tesla Model Y Performance (2020–2024)',
+   specs:[['車身型式','五門跨界 SUV'],['座位數','5 人座'],['車長','4,751 mm'],['車寬(不含後視鏡)','1,921 mm'],['車高','1,624 mm'],['軸距','2,890 mm']],
+   note:'Juniper 改款之前的初代車型。模型為 Performance 版。' },
+];
+// [名稱, 色碼];第一個是模型原本的顏色
+const COLORS=[['原廠色',null],['珍珠白','#e9ebec'],['星空灰','#3f4347'],['純黑','#0c0d0f'],['深海藍','#12306b'],['烈焰紅','#8f0f18']];
+const PAINT_RE=/quicksilver|pearl|stealth|ultra\s*red|deep\s*blue|solid\s*black|midnight|lunar|diamond|glacier|paint/i;
+const LAMP_RE=/lamp|emissive/i;
+
+const $=id=>document.getElementById(id);
+// shown:目前畫面上的車(一般模式 1 台,比較模式 2 台:左、右)
+let shown=[], compare=false, turn=1, angle='fl', lightsOn=false, envBright=true, colorIdx=0;
+// 視角:[x, y, 高度, 距離倍率, 畫面寬高比低於此值就再退遠];模型座標是車頭朝 +y、駕駛側朝 -x、z 向上
+const ANGLES=[['f','正面',[0,1,0.13,0.8,1.0]],['fl','左前',[-0.768,0.64,0.34,1.1,1.2]],['side','側面',[-1,0,0.1,1,1.1]],
+              ['rl','左後',[-0.768,-0.64,0.34,1.1,1.2]],['r','車尾',[0,-1,0.13,0.8,1.0]],['top','俯視',[-0.2,0,1,1,1.1]]];
+// 進比較模式時預設配上同車系的前一代 / 後一代
+const PARTNER={s:'s16',s16:'s',s12:'s16','3':'3o','3o':'3',x:'xo',xo:'x',y:'yo',yo:'y'};
+const BG=()=>envBright?[0.79,0.80,0.82]:[0.015,0.018,0.024];
+
+function showErr(msg){ const e=$('err'); e.style.display='flex'; e.innerHTML=msg; }
+
+function load(car){
+  if(car.frame) return;
+  const f=document.createElement('iframe');
+  f.title=car.name+' 3D 模型'; f.allow='autoplay; fullscreen; xr-spatial-tracking';
+  $('stage').appendChild(f); car.frame=f;
+  f.addEventListener('mouseenter',()=>{ hoverCar=car; }); f.addEventListener('mouseleave',()=>{ if(hoverCar===car) hoverCar=null; });
+  new Sketchfab(f).init(car.uid,{
+    autostart:1, preload:1, camera:0, ui_infos:0, ui_controls:0, ui_stop:0, ui_hint:0, ui_annotations:0, ui_animations:0, ui_inspector:0, dnt:1,
+    success(api){
+      car.api=api; api.start();
+      api.addEventListener('viewerready',()=>{
+        api.pause(); api.seekTo(0);                      // 模型帶有開門動畫,停在全關的第一格
+        // 模型預設鏡頭貼太近:限制不能鑽到地面下、縮放有上下限,再擺到看得到整台車的位置
+        api.setCameraConstraints({useCameraConstraints:true,useZoomConstraints:true,zoomIn:3.2,zoomOut:24,
+          usePitchConstraints:true,down:0.02,up:1.45,usePanConstraints:false,useYawConstraints:false},()=>{
+          api.setEnableCameraConstraints(true,{preventCameraConstraintsFocus:true},()=>home(car,0)); });
+        holdSync(2200); home(car,0); setTimeout(()=>home(car,0),1200);
+        api.getEnvironment((e,env)=>{ car.env0=env||{exposure:2,lightIntensity:3}; });
+        api.getMaterialList((e,mats)=>{
+          mats=mats||[];
+          car.lamps=mats.filter(m=>LAMP_RE.test(m.name)&&m.channels.EmitColor);
+          car.lamps.forEach(m=>m._f0=m.channels.EmitColor.factor||1);
+          // 車漆材質的名字是車色名(例如 Red Multi-Coat),另有「車色名 - PaintRough / PaintFade」幾個分身
+          const bases=mats.map(m=>/^(.+) - (?:Paint)?(?:Rough|Fade)$/.exec(m.name)).filter(Boolean).map(r=>r[1]);
+          car.paint=mats.filter(m=>(bases.length?bases.some(b=>m.name.startsWith(b)):PAINT_RE.test(m.name))&&m.channels.AlbedoPBR&&m.channels.AlbedoPBR.color);
+          car.paint.forEach(m=>m._c0=m.channels.AlbedoPBR.color.slice());
+          car.ready=true;
+          if(shown.includes(car)){ apply(); nudge(car); } else { try{ api.stop(); }catch(_){} }
+        });
+      });
+    },
+    error(){ if(shown.includes(car)) showErr('3D 模型載入失敗。<br>本頁需要連上網路,從 sketchfab.com 載入模型。'); }
+  });
+}
+
+// 把鏡頭擺到目前選的視角;那一格畫面越窄就退越遠,讓整台車都在畫面裡
+function home(car,dur){
+  if(!car.api) return;
+  const [x,y,z,k,thr]=ANGLES.find(a=>a[0]===angle)[2], l=Math.hypot(x,y,z);
+  const a=(car.frame.clientWidth||window.innerWidth)/(car.frame.clientHeight||window.innerHeight);
+  const d=Math.min(23,8.6*k*Math.max(1,thr/a))/l;
+  car.api.setCameraLookAt([x*d,y*d,z*d+0.55],[0,0,0.55],dur);
+}
+// 按一下視角按鈕:畫面上的車一起轉過去
+function setAngle(k,dur=0.9){ angle=k; holdSync(dur*1000+700);
+  [...$('ang').querySelectorAll('button')].forEach(b=>b.classList.toggle('on',b.dataset.k===k));
+  for(const c of shown) if(c.ready) home(c,dur); }
+/* 比較模式的拖曳同步:兩個檢視器各自在自己的 iframe 裡,父頁面收不到裡面的滑鼠事件,
+   所以改成不斷讀兩邊的鏡頭;哪一台的鏡頭自己動了(不是被我們推過去的),就把另一台擺到同一個位置。 */
+let syncHold=0, leader=null;
+const holdSync=ms=>{ syncHold=Math.max(syncHold,performance.now()+ms); leader=null; for(const c of CARS){ c.last=null; c.exp=null; } };
+const camDiff=(a,b)=>{ let d=0; for(let i=0;i<6;i++) d=Math.max(d,Math.abs(a[i]-b[i])); return d; };
+function onCam(c,cam){
+  const now=performance.now();
+  if(shown.length<2||now<syncHold||!shown.includes(c)) return;
+  const o=shown[0]===c?shown[1]:shown[0]; if(!o.ready) return;
+  const cur=[...cam.position,...cam.target];
+  if(!c.last){ c.last=cur; return; }
+  if(camDiff(c.last,cur)<0.004) return;          // 沒動
+  c.last=cur;
+  if(leader!==c){
+    if(c.exp&&camDiff(c.exp,cur)<0.06) return;    // 只是跟到我們指定的位置
+    if(leader&&now-leader.movedAt<180&&hoverCar!==c) return;   // 另一台正在被拖,這台只是還沒跟上
+    leader=c; c.exp=null;
+  }
+  c.movedAt=now; o.exp=cur;
+  o.api.setCameraLookAt(cam.position,cam.target,0);
+}
+let hoverCar=null;
+function syncTick(){
+  setTimeout(syncTick,25);
+  if(shown.length<2||performance.now()<syncHold) return;
+  for(const c of shown){ if(!c.ready||c.busy) continue; c.busy=true;
+    c.api.getCameraLookAt((e,cam)=>{ c.busy=false; if(!e&&cam) onCam(c,cam); }); }
+}
+// 檢視器是「有變動才重畫」,剛載入或剛切回來時偶爾會停在一張全黑的畫面;重送一次同樣的設定逼它重畫
+function nudge(car){ for(const ms of [400,1500,3500,7000,12000,20000]) setTimeout(()=>{ if(!shown.includes(car)||!car.ready) return;
+  car.api.setBackground({color:BG()}); for(const m of car.lamps) car.api.setMaterial(m); },ms); }
+const srgb2lin=c=>c<=0.04045?c/12.92:Math.pow((c+0.055)/1.055,2.4);
+function hex2lin(h){ const n=parseInt(h.slice(1),16); return [(n>>16&255)/255,(n>>8&255)/255,(n&255)/255].map(srgb2lin); }
+
+// 把目前的開關燈 / 展間燈 / 車色狀態套到畫面上的車
+function apply(){
+  syncUI();
+  const key=[lightsOn,envBright,colorIdx].join(), hex=COLORS[colorIdx][1];
+  for(const car of shown){
+    if(!car.ready||car.applied===key) continue; car.applied=key;
+    const api=car.api, e0=car.env0||{exposure:2,lightIntensity:3};
+    api.setBackground({color:BG()});
+    api.setEnvironment({exposure: envBright?e0.exposure:e0.exposure*0.11, lightIntensity: envBright?e0.lightIntensity:e0.lightIntensity*0.2});
+    for(const m of car.lamps){ m.channels.EmitColor.factor= lightsOn ? (envBright?m._f0*2.5:m._f0*7) : 0; api.setMaterial(m); }
+    api.setPostProcessing({enable:true, bloomEnable:lightsOn, bloomFactor:envBright?0.35:0.9, bloomThreshold:envBright?0.92:0.6, bloomRadius:0.8});
+    for(const m of car.paint){ m.channels.AlbedoPBR.color= hex?hex2lin(hex):m._c0.slice(); api.setMaterial(m); }
+  }
+}
+
+// 決定畫面上放哪幾台(1 台或 2 台)
+function show(list){
+  for(const c of CARS) if(c.frame&&!list.includes(c)){ c.frame.className=''; if(c.ready){ try{ c.api.stop(); }catch(_){} } }
+  shown=list; holdSync(1500);
+  document.body.classList.toggle('cmp',list.length>1);
+  list.forEach((c,i)=>{ load(c); c.frame.className='on'+(list.length>1?(i?' R':' L'):''); if(c.ready){ c.api.start(); nudge(c); } });
+  document.querySelectorAll('#cars button').forEach(b=>{ const i=list.findIndex(c=>c.id===b.dataset.id);
+    b.classList.toggle('on',i>=0); b.setAttribute('aria-current',i>=0?'true':'false');
+    b.querySelector('i').textContent=(i>=0&&list.length>1)?(i?'右':'左'):''; b.querySelector('i').style.display=(i>=0&&list.length>1)?'':'none'; });
+  renderInfo(); apply(); fit();
+  // 每格的大小變了,等版面排好再把鏡頭擺回目前視角(兩台才會一致)
+  for(const ms of [60,500]) setTimeout(()=>{ for(const c of shown) if(c.ready) home(c,0); },ms);
+}
+const num=s=>{ const m=/^([\d,]+) mm$/.exec(s); return m?+m[1].replace(/,/g,''):null; };
+const credit=c=>`<a href="https://sketchfab.com/3d-models/${c.uid}" target="_blank" rel="noopener">${c.src}</a>`;
+function renderInfo(){
+  if(shown.length>1){ const [a,b]=shown;
+    $('info').innerHTML=`<table class="vs"><tr><th>左 ／ 右</th><th>${a.name}<small>${a.gen}</small></th><th>${b.name}<small>${b.gen}</small></th></tr>`+a.specs.map((r,i)=>{
+      const va=r[1], vb=b.specs[i][1], na=num(va), nb=num(vb);
+      return `<tr><td>${r[0].replace(/\(.*\)/,'')}</td><td class="${na!==null&&na>nb?'hi':''}">${va}</td><td class="${nb!==null&&nb>na?'hi':''}">${vb}</td></tr>`; }).join('')+
+      `</table><p class="note" style="margin-top:6px">▲ 較大的一方。3D 模型:${credit(a)}、${credit(b)},作者 geyges(Sketchfab),非特斯拉官方提供。</p>`;
+  }else{ const car=shown[0];
+    $('info').innerHTML=`<h2>${car.name}</h2><div class="sub">${car.sub}</div><table>${car.specs.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table>`+
+      `<p class="note">${car.note}<br>尺寸為公開規格,依市場與版本會有些微差異。<br>3D 模型:${credit(car)},作者 geyges(Sketchfab),非特斯拉官方提供。</p>`;
+  }
+}
+const byId=id=>CARS.find(c=>c.id===id);
+// 點車款:一般模式直接換車;比較模式輪流換掉左、右其中一台
+function pick(id){
+  const car=byId(id); if(!car||shown.includes(car)) return;
+  if(!compare) return show([car]);
+  const l=shown.slice(); l[turn]=car; turn=1-turn; show(l);
+}
+function setCompare(on,ids){
+  compare=on; turn=1;
+  const b=$('bCmp'); b.classList.toggle('on',on); b.setAttribute('aria-pressed',on); b.textContent=on?'✕ 結束比較':'⇄ 比較兩台';
+  if(on){ const a=ids?byId(ids[0]):shown[0], c=ids?byId(ids[1]):byId(PARTNER[a.id]); show([a,c]); }
+  else show([shown[0]]);
+}
+
+function syncUI(){
+  const ok=shown.length>0&&shown.every(c=>c.ready);
+  $('load').style.display=ok?'none':'block';
+  for(const id of ['bLight','bEnv']) $(id).disabled=!ok;
+  const bl=$('bLight'), be=$('bEnv');
+  bl.textContent=lightsOn?'💡 關車燈':'💡 開車燈'; bl.classList.toggle('on',lightsOn); bl.setAttribute('aria-pressed',lightsOn);
+  be.textContent=envBright?'展間燈:亮':'展間燈:暗'; be.setAttribute('aria-pressed',envBright);
+  document.body.classList.toggle('night',!envBright);
+  $('hint').textContent=compare?'拖曳、縮放其中一台,另一台會跟著動 · 也可按下方「視角」按鈕一起轉':'滑鼠拖曳旋轉 · 滾輪縮放 · 右鍵拖曳平移 · 觸控可單指旋轉、雙指縮放';
+}
+function fit(){ const h=$('ctl').offsetHeight;
+  $('hint').style.bottom=(h+26)+'px';
+  $('info').style.bottom=(window.innerWidth<=900)?(h+16)+'px':'';
+  const m=compare&&window.innerWidth<=900;
+  $('stage').style.bottom=m?(h+12)+'px':''; $('stage').style.top=m?($('cars').getBoundingClientRect().bottom+6)+'px':''; }
+
+if(typeof Sketchfab==='undefined'){
+  showErr('3D 畫面載入失敗。<br>本頁需要連上網路,從 sketchfab.com 載入檢視器與模型。');
+}else{
+  CARS.forEach(c=>{ const b=document.createElement('button'); b.dataset.id=c.id; b.innerHTML=`<i style="display:none"></i><b>${c.name}</b><u>${c.gen}</u><span>${c.short}</span>`; b.onclick=()=>pick(c.id); $('cars').appendChild(b); });
+  ANGLES.forEach(([k,nm])=>{ const b=document.createElement('button'); b.className='b'+(k===angle?' on':''); b.dataset.k=k; b.textContent=nm; b.onclick=()=>setAngle(k); $('ang').appendChild(b); });
+  COLORS.forEach(([nm,hex],i)=>{ const b=document.createElement('button'); b.title=nm; b.setAttribute('aria-label','車色:'+nm);
+    if(hex) b.style.background=hex; else { b.style.background='conic-gradient(#bbb,#666,#ddd,#888,#bbb)'; }
+    if(i===colorIdx) b.classList.add('on');
+    b.onclick=()=>{ colorIdx=i; [...$('sw').children].forEach((x,k)=>x.classList.toggle('on',k===i)); apply(); }; $('sw').appendChild(b); });
+  $('bLight').onclick=()=>{ lightsOn=!lightsOn; envBright=!lightsOn; apply(); };
+  $('bEnv').onclick=()=>{ envBright=!envBright; apply(); };
+  $('bCmp').onclick=()=>setCompare(!compare);
+  let rt=0; window.addEventListener('resize',()=>{ fit(); clearTimeout(rt); holdSync(1200); rt=setTimeout(()=>{ for(const c of shown) if(c.ready) home(c,0); },300); });
+  syncTick();
+  // 網址可加 #car=s|3|x|y、#cmp=y,3(直接進比較)、&lights=1(開燈)
+  const hp=new URLSearchParams(location.hash.slice(1));
+  if(hp.get('lights')==='1'){ lightsOn=true; envBright=false; }
+  const cmp=(hp.get('cmp')||'').split(',').filter(byId);
+  if(cmp.length===2&&cmp[0]!==cmp[1]) setCompare(true,cmp);
+  else show([byId(hp.get('car'))||byId('y')]);
+  window.__tesla={CARS,pick,setCompare,setAngle,apply,get shown(){return shown;}};
+}
+</script>
+</body>
+</html>
