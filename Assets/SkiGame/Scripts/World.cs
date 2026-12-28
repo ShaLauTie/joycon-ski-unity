@@ -336,7 +336,8 @@ public class World
             int side = rng.Next(2) == 0 ? -1 : 1, bi = rng.Next(BUILDINGS.Length);
             var bm = Models.Get(BUILDINGS[bi]);
             cabinZ = z0 + 20f; cabinX = Cx(cabinZ) + side * (16f + rnd() * 6f);
-            mb.Model(bm, M_COUNT, new Vector3(cabinX, H(cabinX, cabinZ) - 0.5f, cabinZ), BUILDING_H[bi] / bm.h, (side > 0 ? -1 : 1) * Mathf.PI / 2 + (rnd() - 0.5f) * 0.7f);
+            if (rnd() < 0.25f) Cabin(mb, cabinX, cabinZ, rng);                              // 四次有一次是原本的小木屋
+            else mb.Model(bm, M_COUNT, new Vector3(cabinX, H(cabinX, cabinZ) - 0.5f, cabinZ), BUILDING_H[bi] / bm.h, (side > 0 ? -1 : 1) * Mathf.PI / 2 + (rnd() - 0.5f) * 0.7f);
             for (int k = 0; k < 3; k++)
             {
                 int vi = rng.Next(VPROPS.Length); var vm = Models.Get(VPROPS[vi]);
@@ -377,7 +378,7 @@ public class World
             if (Mathf.PerlinNoise(x * 0.06f + 300f, z * 0.06f) < 0.36f && au > 14f) continue;
             float th = 3.2f + (float)rng.NextDouble() * 4.6f;
             string tn = TREES[rng.Next(TREES.Length)]; var tm = Models.Get(tn);
-            if (tm != null) mb.Model(tm, M_COUNT, new Vector3(x, H(x, z) - 0.2f, z), th * (tn[0] == 'P' ? 1.15f : 0.85f) / tm.h, (float)rng.NextDouble() * 6.28f);
+            if (tm != null && rng.NextDouble() > 0.28) mb.Model(tm, M_COUNT, new Vector3(x, H(x, z) - 0.2f, z), th * (tn[0] == 'P' ? 1.15f : 0.85f) / tm.h, (float)rng.NextDouble() * 6.28f);
             else Pine(mb, new Vector3(x, H(x, z), z), th, rng);
         }
         for (int k = 0; k < 5; k++)
@@ -388,7 +389,7 @@ public class World
             float s = 0.7f + (float)rng.NextDouble() * 1.6f;
             if (Mathf.Abs(z - R) < 18f) continue;
             Vector3 p = new Vector3(x, H(x, z), z);
-            if (mb.Model(Models.Get("Rock_Snow_" + (1 + rng.Next(7))), M_COUNT, p - Vector3.up * s * 0.15f, s * 1.5f, (float)rng.NextDouble() * 6.28f)) continue;
+            if (rng.NextDouble() > 0.35 && mb.Model(Models.Get("Rock_Snow_" + (1 + rng.Next(7))), M_COUNT, p - Vector3.up * s * 0.15f, s * 1.5f, (float)rng.NextDouble() * 6.28f)) continue;
             mb.Blob(M_ROCK, p + Vector3.up * s * 0.25f, new Vector3(s * 1.2f, s * 0.8f, s), rng, 0.45f);
             mb.Blob(M_SNOW, p + Vector3.up * s * 0.78f, new Vector3(s * 0.95f, s * 0.36f, s * 0.8f), rng, 0.25f);
         }
