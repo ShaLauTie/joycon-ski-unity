@@ -71,6 +71,14 @@
     pointer-events:none; white-space:nowrap; z-index:2; }
   #load { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); z-index:3; padding:14px 22px; font-size:15px; display:none; pointer-events:none; }
   #err { position:fixed; inset:0; display:none; align-items:center; justify-content:center; text-align:center; padding:24px; background:#0b0d11; font-size:16px; line-height:1.8; z-index:9; }
+  /* 每塊面板(車款、規格、題目)右上都有一顆收起鈕,收起後只剩一顆小標籤,點一下再叫出來 */
+  .fb { display:block; width:max-content; margin:0 0 4px auto; cursor:pointer; font-size:11px; color:var(--muted); padding:2px 8px; border-radius:7px; background:rgba(255,255,255,.07); user-select:none; white-space:nowrap; }
+  .fb:hover { color:#fff; } .fb:focus-visible { outline:2px solid #fff; }
+  body.f-cars #cars > :not(.fb), body.f-info #info > :not(.fb), body.f-quiz #quiz > :not(.fb) { display:none !important; }
+  body.f-cars #cars, body.f-info #info, body.f-quiz #quiz { width:auto !important; padding:0 !important; max-height:none; overflow:visible; }
+  body.f-cars #cars .fb, body.f-info #info .fb, body.f-quiz #quiz .fb { margin:0; padding:7px 11px; font-size:12px; color:var(--text); background:none; }
+  body.f-cars #cars, body.f-quiz #quiz { right:auto; } body.f-info:not(.cmp) #info { left:auto; }
+  body.cmp.f-cars #stage { left:0; } body.cmp.f-cars #info { left:50%; }
   /* 收起下方選單:只留一顆小按鈕,並往上移,露出檢視器自己的播放列 */
   body.fold #ctl > *:not(#bFold) { display:none; } body.fold #ctl { bottom:62px; padding:4px; background:none; border-color:transparent; backdrop-filter:none; -webkit-backdrop-filter:none; }
   body.fold #hint { display:none; } #ctl #bFold { padding:7px 11px; font-size:12px; font-weight:400; } body.fold #ctl #bFold { background:var(--panel); }
@@ -112,6 +120,7 @@
     body.cmp #stage::after { left:0; right:0; top:50%; bottom:auto; width:auto; height:1px; }
     body.cmp #cars { width:auto; } body.cmp #info { display:none; }
   }
+  @media (max-width: 900px) { #cars .fb { flex:0 0 100%; width:auto; text-align:right; background:none; margin:0; padding:0 6px; } body.f-cars #cars .fb { flex:none; } body.cmp.f-cars #stage { left:0; } }
 </style>
 </head>
 <body>
@@ -378,6 +387,15 @@ function syncUI(){
   document.body.classList.toggle('night',!envBright);
   $('hint').textContent=compare?'拖曳、縮放其中一台,另一台會跟著動 · 也可按下方「視角」按鈕一起轉':'滑鼠拖曳旋轉 · 滾輪縮放 · 右鍵拖曳平移 · 觸控可單指旋轉、雙指縮放';
 }
+const FB={};
+function refit(){ fit(); holdSync(1200); setTimeout(()=>{ fit(); for(const c of shown) if(c.ready) home(c,0); },300); }
+function foldBtn(id,label){
+  const d=document.createElement('div'); d.className='fb'; d.setAttribute('role','button'); d.tabIndex=0;
+  const set=()=>{ const on=document.body.classList.contains('f-'+id); d.textContent=on?'▼ '+label:'▲ 收起'; d.setAttribute('aria-expanded',!on); d.title=on?'叫出'+label:'暫時收起'+label; };
+  const tog=()=>{ document.body.classList.toggle('f-'+id); set(); refit(); };
+  d.onclick=e=>{ e.stopPropagation(); tog(); }; d.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); tog(); } };
+  set(); FB[id]=d; return d;
+}
 function fit(){ const h=$('ctl').offsetHeight;
   $('hint').style.bottom=(h+26)+'px';
   $('info').style.bottom=(window.innerWidth<=900)?(h+16)+'px':'';
@@ -387,6 +405,12 @@ function fit(){ const h=$('ctl').offsetHeight;
 if(typeof Sketchfab==='undefined'){
   showErr('3D 畫面載入失敗。<br>本頁需要連上網路,從 sketchfab.com 載入檢視器與模型。');
 }else{
+  // 面板內容會整塊重畫,所以每次畫完都把收起鈕放回最前面
+  if(window.innerWidth<=900) document.body.classList.add('f-info');   // 手機畫面小,規格預設收起
+  $('cars').prepend(foldBtn('cars','車款')); foldBtn('info','規格'); foldBtn('quiz','題目');
+  renderInfo=(f=>()=>{ f(); $('info').prepend(FB.info); })(renderInfo);
+  quizDraw=(f=>p=>{ f(p); $('quiz').prepend(FB.quiz); })(quizDraw);
+  quizEnd=(f=>()=>{ f(); $('quiz').prepend(FB.quiz); })(quizEnd);
   CARS.forEach(c=>{ const b=document.createElement('button'); b.dataset.id=c.id; b.innerHTML=`<i style="display:none"></i><b>${c.name}</b><u>${c.gen}</u><span>${c.short}</span>`; b.onclick=()=>pick(c.id); $('cars').appendChild(b); });
   ANGLES.forEach(([k,nm])=>{ const b=document.createElement('button'); b.className='b'+(k===angle?' on':''); b.dataset.k=k; b.textContent=nm; b.onclick=()=>setAngle(k); $('ang').appendChild(b); });
   COLORS.forEach(([nm,hex],i)=>{ const b=document.createElement('button'); b.title=nm; b.setAttribute('aria-label','車色:'+nm);
